@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.env
+.env.*
+!.env.example
+dataset/raw/
+dataset/processed/
+models/
+outputs/
+logs/
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.pt
+*.pth
+*.safetensors
