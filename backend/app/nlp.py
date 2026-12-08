@@ -73,14 +73,38 @@ def clean_text(text: str) -> str:
     return t
 
 
+# Classroom talk that is not lesson content: instructions, counting, calling on students, talking TO someone.
+_CHATTER = re.compile(r"(?:^|\b)(?:(?:number|no\.|question|item|group)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b|okay class|good (?:morning|afternoon)|raise your|take out|"
+                      r"pass (?:your|the|it)|ipasa|isulat|isusulat|sagota|sumagot|ayaw|palihug|please\b|let'?s|let us|tara na|dali ka|bota|pali ko|"
+                      r"mga bata|boys and girls|next slide|one,? two,? three|pangutan-a|pamati|paminaw)\b", re.I)
+_IMPERATIVE = set("write read take give look open close listen raise pass answer say tell show put turn copy get bring come stand sit stop wait try "
+                  "think isulat basaha tan-awa pamati ipasa sagota sulata kuhaa hatagi".split())
+_PERSON = set("i you we me my your our ko mo ka nimo nako ikaw kayo ninyo natin namin tayo kita ta mi".split())
+
+
+def is_chatter(s: str) -> bool:
+    """True for sentences that talk TO the class (instructions, counting, 'you', 'ka/mo') instead of stating something about the lesson."""
+    w = _tok(s)
+    if not w:
+        return True
+    if _CHATTER.search(s) or w[0] in _IMPERATIVE:
+        return True
+    pron = sum(x in _PERSON for x in w)
+    return pron >= 2 and pron / len(w) >= 0.2
+
+
+def is_question(s: str) -> bool:
+    return s.rstrip().endswith("?")
+
+
 def sentences(text: str):
-    """Sentences that read like real speech: 6-40 words, varied vocabulary, mostly recognisable words."""
+    """Sentences that state something about the lesson: 6-40 words, varied vocabulary, mostly recognisable words, no questions, no classroom talk."""
     out, seen = [], []
     for raw in re.split(r"(?<=[.!?])\s+", clean_text(text)):
         s = re.sub(r"^(?:(?:okay|ok|again|so|now|next|alright|all right|oh|yes|sige|and|but)[,.]?\s+)+", "", raw.strip(" -–—\"'"), flags=re.I)
         s = s[:1].upper() + s[1:]
         w = _tok(s)
-        if not 6 <= len(w) <= 40:
+        if not 6 <= len(w) <= 40 or is_question(s) or is_chatter(s):   # lesson statements only: no questions, no classroom talk
             continue
         if len(set(w)) / len(w) < 0.6:
             continue

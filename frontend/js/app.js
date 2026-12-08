@@ -738,6 +738,7 @@ async function showSession(id, back, focus) {
           act(async () => { await api("/sessions/" + id + "/notes?part=cards", { method: "POST" }); render(); }); } }, "✎ Rewrite flashcards")));
       if (s.corrections) wrap.append(h("div", { class: "mut", style: "margin-top:6px" }, s.corrections + " word(s) corrected by the teacher."));
       if (isStaff) wrap.append(spellingPanel(s, render));
+      if (isStaff) wrap.append(whyPanel(s));
       for (const sm of s.summaries) {
         wrap.append(h("h2", { id: "sec-summary", style: "margin-top:18px" }, (sm.type === "extractive" ? "Key sentences" : "Overview"), sm.placeholder ? h("span", { class: "badge ph" }, "placeholder") : null));
         for (const line of sm.content.split("\n").filter(Boolean)) wrap.append(h("div", {}, "- " + line));
@@ -765,6 +766,30 @@ async function showSession(id, back, focus) {
 }
 
 /* ---------- Bisaya spelling: fixed automatically, every change can be undone ---------- */
+function whyPanel(s) {
+  const box = h("details", { class: "card", style: "margin-top:14px;background:#fafbfc;padding:10px 14px" });
+  const body = h("div", { class: "mut", style: "margin-top:8px" }, "Loading...");
+  box.append(h("summary", { style: "cursor:pointer" }, h("b", {}, "Why these results?")), body);
+  let loaded = false;
+  box.addEventListener("toggle", async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    try {
+      const x = await api("/sessions/" + s.id + "/explain");
+      body.replaceChildren(h("div", { class: "mut" }, x.note));
+      body.append(h("h3", { style: "margin:12px 0 4px" }, "Keywords"));
+      const t = h("table", {}, h("tr", {}, ...["Keyword", "Said", "Parts", "First", "Why"].map(c => h("th", {}, c))));
+      for (const k of x.keywords) t.append(h("tr", {}, h("td", {}, k.keyword), h("td", {}, k.times + "x"), h("td", {}, String(k.parts)), h("td", {}, k.first || "-"), h("td", {}, k.why)));
+      body.append(t, h("h3", { style: "margin:12px 0 4px" }, "Key sentences"));
+      for (const q of x.sentences) body.append(h("div", {}, "- " + q.text, h("div", { class: "mut" }, (q.at ? "at " + q.at + " - " : "") + q.why)));
+      body.append(h("h3", { style: "margin:12px 0 4px" }, "Flashcards"));
+      for (const c of x.cards) body.append(h("div", { style: "margin-bottom:6px" }, h("b", {}, c.question), " ", c.answer,
+        h("div", { class: "mut" }, c.source ? "From" + (c.at ? " " + c.at : "") + ": \u201c" + c.source + "\u201d" : c.why)));
+    } catch (e) { body.textContent = "Could not load the explanation."; loaded = false; }
+  });
+  return box;
+}
+
 function spellingPanel(s, rerender) {
   const box = h("div", { class: "card", style: "margin-top:14px;background:#fafbfc;padding:10px 14px" });
   const fixed = s.fixes.filter(f => f.status === "accepted");

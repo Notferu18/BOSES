@@ -25,8 +25,13 @@ SYSTEM = (
 SCHEMA = (
     'Return JSON: {"overview": ["3 to 5 short sentences on what the lesson covered"], '
     '"keywords": ["up to 8 key terms of the lesson, 1 to 3 words each, copied from the transcript"], '
-    '"flashcards": [{"q": "a question a student can answer from the transcript", "a": "short answer (max 12 words) from the transcript"}]} '
-    "with up to 6 flashcards. Skip anything you are not sure about."
+    '"key_sentences": ["3 to 5 sentences copied WORD FOR WORD from the transcript that state lesson content"], '
+    '"flashcards": [{"q": "question", "a": "short answer (max 12 words)"}]} '
+    "Key sentences: definitions, explanations or examples of the lesson. Never greetings, instructions, counting, calling on students, or questions. "
+    "Flashcards (up to 6): only about concepts, terms, definitions and examples that the teacher EXPLAINED. "
+    "The answer must be stated in the transcript. Never make a card from the conversation itself: who said what, instructions, "
+    "or questions the teacher asked the students. If a question is not answered in the transcript, do not make a card. "
+    "Skip anything you are not sure about."
 )
 CHUNK_WORDS = 1500
 
@@ -36,6 +41,7 @@ class Notes:
     overview: list = field(default_factory=list)
     keywords: list = field(default_factory=list)     # [(term, score)]
     cards: list = field(default_factory=list)        # [(question, answer)]
+    key_sentences: list = field(default_factory=list)
     llm_used: bool = False
     message: str = ""                                # why the overview is missing, when it is
 
@@ -117,7 +123,43 @@ def _check_keywords(items, vocab, text):
     return out
 
 
-def _check_cards(items, vocab):
+def _norm(s):
+    return re.sub(r"[^a-z0-9' ]+", " ", s.lower()).strip()
+
+
+def _split(text):
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+
+
+def _has(w, toks):
+    return w in toks or (len(w) >= 4 and bool(difflib.get_close_matches(w, toks, n=1, cutoff=0.8)))
+
+
+def _content(s):
+    return [w for w in nlp._tok(s) if w not in nlp.STOP and len(w) >= 3 and not w.isdigit()]
+
+
+def support(q, a, sents):
+    """The transcript sentence (or two in a row) that answers the card: it holds the answer's words and is about the
+    question's topic, and it is a statement about the lesson, not a question or classroom talk. None = unanswerable."""
+    ans = _content(a)
+    ques = [w for w in _content(q) if w not in ans]
+    if not ans:
+        return None
+    for i, s in enumerate(sents):
+        for cand in (s, s + " " + sents[i + 1] if i + 1 < len(sents) else None):
+            if not cand or nlp.is_question(s) or nlp.is_chatter(s):
+                continue
+            toks = list(set(nlp._tok(cand)))
+            if sum(_has(w, toks) for w in ans) / len(ans) < 0.75:
+                continue
+            if ques and not any(_has(w, toks) for w in ques):
+                continue
+            return cand
+    return None
+
+
+def _check_cards(items, sents):
     out, seen = [], set()
     for c in items if isinstance(items, list) else []:
         if not isinstance(c, dict):
@@ -125,14 +167,30 @@ def _check_cards(items, vocab):
         q, a = str(c.get("q", "")).strip(), str(c.get("a", "")).strip()
         if not (15 <= len(q) <= 220 and q.endswith("?") and 1 <= len(a) <= 120 and len(a.split()) <= 14):
             continue
-        if q.lower() in seen or a.lower() in q.lower():
+        if q.lower() in seen or a.lower() in q.lower() or re.search(r"\b(teacher|student|asked|said|told|number \d)\b", q, re.I):
             continue
-        sh, n = vocab.share(a)
-        if n == 0 or sh < 1.0:                          # the answer must be words the class actually said
+        if support(q, a, sents) is None:               # nothing in the class answers it
             continue
         seen.add(q.lower())
         out.append((q, a))
     return out
+
+
+def _check_key_sentences(items, sents):
+    """The model may only choose sentences that really are in the transcript; the transcript's own wording is kept."""
+    norm = [_norm(s) for s in sents]
+    out, used = [], set()
+    for x in _lines(items):
+        m = difflib.get_close_matches(_norm(x), norm, n=1, cutoff=0.85)
+        if not m:
+            continue
+        i = norm.index(m[0])
+        s = sents[i]
+        if i in used or nlp.is_question(s) or nlp.is_chatter(s) or not 6 <= len(s.split()) <= 45:
+            continue
+        used.add(i)
+        out.append((i, s))
+    return [s for _, s in sorted(out)][:5]
 
 
 # ---------- model calls ----------
@@ -178,6 +236,8 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
     text = nlp.clean_text(text)
     notes = Notes()
     vocab = Vocab(text)
+    sents = _split(text)
+    ks = []
     ready, why = llm.status()
     over, kws, cards = [], [], []
     got_over = 0
@@ -191,7 +251,8 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
                 d = _ask(part)
                 raw_over += _lines(d.get("overview"))
                 kws += _check_keywords(d.get("keywords"), vocab, text)
-                cards += _check_cards(d.get("flashcards"), vocab)
+                cards += _check_cards(d.get("flashcards"), sents)
+                ks += _check_key_sentences(d.get("key_sentences"), sents)
             if len(parts) > 1 and len(raw_over) > 6:
                 raw_over = _reduce(raw_over) or raw_over[:6]
             got_over = len(raw_over)
@@ -199,6 +260,7 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
             notes.llm_used = bool(over or kws or cards)
         except llm.LLMError as e:
             why = "The language model did not answer (" + str(e)[:80] + ")."
+    notes.key_sentences = list(dict.fromkeys(ks))[:5]
     notes.overview = over if len(over) >= 2 else []
     if not notes.overview:
         if not ready:
