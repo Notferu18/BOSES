@@ -20,6 +20,6 @@ ai-service/
 ## Start the system
 1. Double-click `start_backend.bat` (or in a terminal: `cd backend` then `python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload`).
 2. Open http://127.0.0.1:8001
-3. Optional, for Teacher/Student labels: `start_fake_speaker.bat` (demo) or the real WSL service in `docs/SPEAKER.md`.
+3. Optional, for Teacher/Student labels: `start_fake_speaker.bat` (testing) or the real WSL service in `docs/SPEAKER.md`.
 
 ML experiments: `cd ml` first, then e.g. `python scripts/evaluate_wer.py --split test`.
