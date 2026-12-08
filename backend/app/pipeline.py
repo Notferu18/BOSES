@@ -351,7 +351,7 @@ def _write_notes(db, s, full, part="all"):
     The overview, keywords and cards come from the language model if it is running, otherwise from the rules."""
     n = notes_mod.build(full, progress=lambda i, k: _prog(s.id, 92 + int(6 * i / max(1, k)), f"Writing the notes ({i + 1}/{k})"))
     if part in ("all", "summary"):
-        ext = nlp.extractive(full)
+        ext = n.key_sentences if len(n.key_sentences) >= 2 else nlp.extractive(full)
         db.add(Summary(session_id=s.id, summary_type="extractive", content="\n".join(ext), is_placeholder=False))
         if n.overview:
             db.add(Summary(session_id=s.id, summary_type="abstractive", content="\n".join(n.overview), is_placeholder=False))

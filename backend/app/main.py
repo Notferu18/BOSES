@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import account, admin, autofix, classes, consent, flashcards, language, mailer, pipeline, speakers, spelling, training
+from . import account, admin, autofix, classes, consent, explain, flashcards, language, mailer, pipeline, speakers, spelling, training
 from .notify import admin_ids, audit, notify
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
@@ -342,6 +342,16 @@ def cancel_processing(sid: int, user: User = Depends(require_role("teacher", "ad
 @app.get("/api/sessions/{sid}")
 def get_session(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return session_json(db, get_session_or_404(db, sid, user), user, detail=True)
+
+
+@app.get("/api/sessions/{sid}/explain")
+def explain_notes(sid: int, user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
+    """Why each keyword, key sentence and flashcard was chosen (evidence from the transcript)."""
+    s = get_session_or_404(db, sid, user)
+    fixes = list(db.scalars(select(WordFix).where(WordFix.session_id == sid)))
+    ks = [x for x in s.summaries if x.summary_type == "extractive"]
+    sents = [x for x in (ks[0].content.split("\n") if ks else []) if x.strip()]
+    return explain.build(s.segments, fixes, sorted(s.keywords, key=lambda k: k.score), sents, s.flashcards)
 
 
 @app.post("/api/sessions/{sid}/spellcheck")
