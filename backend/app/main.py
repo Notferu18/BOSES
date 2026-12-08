@@ -15,13 +15,13 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import account, admin, classes, consent, flashcards, language, mailer, pipeline, speakers, spelling, training
+from . import account, admin, autofix, classes, consent, flashcards, language, mailer, pipeline, speakers, spelling, training
 from .notify import admin_ids, audit, notify
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
 from .config import (EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
                      STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
-from .db import Base, engine, get_db
+from .db import Base, SessionLocal, engine, get_db
 from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User, WordFix
 from .security import current_user, hash_password, make_token, require_role, verify_password
 
@@ -296,15 +296,46 @@ def process(sid: int, bg: BackgroundTasks, clean: str | None = None, redo: bool 
 
 
 @app.post("/api/sessions/{sid}/notes")
-def rewrite_notes(sid: int, bg: BackgroundTasks, user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
+def rewrite_notes(sid: int, bg: BackgroundTasks, part: str = "all", user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
     """Rewrite overview, keywords and flashcards from the current transcript. Fast: no audio is processed."""
     s = get_session_or_404(db, sid, user)
     if s.status != "completed":
         raise HTTPException(409, "Process the recording first")
+    if part not in ("all", "summary", "cards"):
+        raise HTTPException(400, "part must be summary, cards or all")
     s.status, s.error = "processing", None
-    audit(db, user, "notes_rewritten", s.title)
+    audit(db, user, "notes_rewritten", s.title + " (" + part + ")")
     db.commit()
-    bg.add_task(pipeline.regen_notes, s.id)
+    bg.add_task(pipeline.regen_notes, s.id, part)
+    return session_json(db, s, user)
+
+
+def _unstick(s):
+    """A session marked 'processing' that no worker is running (server restarted, window closed). Put it back."""
+    s.status = "completed" if s.segments else "failed"
+    s.error = None if s.segments else "Processing was interrupted. Press Retry processing."
+
+
+@app.on_event("startup")
+def _recover_interrupted():
+    with SessionLocal() as db:
+        for s in db.scalars(select(ClassSession).where(ClassSession.status == "processing")).all():
+            _unstick(s)
+        db.commit()
+
+
+@app.post("/api/sessions/{sid}/cancel")
+def cancel_processing(sid: int, user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
+    """Stop a recording that is processing. It stops at the next step; a stuck one is reset at once."""
+    s = get_session_or_404(db, sid, user)
+    if s.status != "processing":
+        raise HTTPException(409, "Not processing")
+    audit(db, user, "session_cancelled", s.title)
+    if s.id in pipeline.RUNNING:
+        pipeline.CANCELLED.add(s.id)
+    else:
+        _unstick(s)
+    db.commit()
     return session_json(db, s, user)
 
 
@@ -315,15 +346,11 @@ def get_session(sid: int, user: User = Depends(current_user), db: Session = Depe
 
 @app.post("/api/sessions/{sid}/spellcheck")
 def spellcheck(sid: int, user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
-    """Find Bisaya words with no dictionary match and store them as pending suggestions."""
+    """Fix Bisaya spelling automatically. Every fix can be undone from the session page."""
     s = get_session_or_404(db, sid, user)
     if s.status != "completed":
         raise HTTPException(409, "Process the recording first")
-    found = spelling.check_text(" ".join(x.text for x in s.segments))
-    have = {f.word for f in db.scalars(select(WordFix).where(WordFix.session_id == sid))}
-    for word, sugg in found:
-        if word not in have:
-            db.add(WordFix(session_id=sid, word=word, suggestions=",".join(sugg)))
+    autofix.run(db, sid, [x.text for x in s.segments])
     db.commit()
     fixes = db.scalars(select(WordFix).where(WordFix.session_id == sid).order_by(WordFix.id)).all()
     return [fix_json(f) for f in fixes]

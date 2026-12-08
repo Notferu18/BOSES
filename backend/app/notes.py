@@ -11,6 +11,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import llm, nlp
 from .textclean import is_hallucination
@@ -78,8 +79,10 @@ def _lines(x):
         x = [p for p in re.split(r"\n+", x) if p.strip()]
     out = []
     for i in x if isinstance(x, list) else []:
-        s = re.sub(r"^[\-\*•\d\.\)\s]+", "", str(i)).strip()
-        if s:
+        s = re.sub(r"^[\-\*\u2022\d\.\)\s]+", "", str(i)).strip()
+        if len(s) > 320:                                  # the model wrote a paragraph: split it into sentences
+            out += [p.strip() for p in re.split(r"(?<=[.!?])\s+", s) if p.strip()]
+        elif s:
             out.append(s)
     return out
 
@@ -87,10 +90,10 @@ def _lines(x):
 def _check_overview(lines, vocab):
     keep = []
     for s in lines:
-        if not 20 <= len(s) <= 320:
+        if not 15 <= len(s) <= 400:
             continue
-        sh, n = vocab.share(s, need_content=3)
-        if n and sh >= 0.5:
+        sh, n = vocab.share(s, need_content=2)
+        if n and sh >= 0.35:
             keep.append(s if s[-1] in ".!?" else s + ".")
     return keep[:6]
 
@@ -148,8 +151,19 @@ def _chunks(text):
     return out
 
 
+def _dump(raw):
+    """Keep the model's last raw answer in backend/storage/llm_last.txt so a bad result can be inspected."""
+    try:
+        d = Path(__file__).resolve().parent.parent / "storage"
+        d.mkdir(exist_ok=True)
+        (d / "llm_last.txt").write_text(raw or "", encoding="utf-8")
+    except Exception:
+        pass
+
+
 def _ask(chunk):
     raw = llm.generate(f"{SCHEMA}\n\nTRANSCRIPT:\n{chunk}", SYSTEM)
+    _dump(raw)
     return _loads(raw)
 
 
@@ -166,6 +180,7 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
     vocab = Vocab(text)
     ready, why = llm.status()
     over, kws, cards = [], [], []
+    got_over = 0
     if ready and len(text.split()) >= 40:
         try:
             parts = _chunks(text)
@@ -179,13 +194,19 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
                 cards += _check_cards(d.get("flashcards"), vocab)
             if len(parts) > 1 and len(raw_over) > 6:
                 raw_over = _reduce(raw_over) or raw_over[:6]
+            got_over = len(raw_over)
             over = _check_overview(raw_over, vocab)
             notes.llm_used = bool(over or kws or cards)
         except llm.LLMError as e:
             why = "The language model did not answer (" + str(e)[:80] + ")."
     notes.overview = over if len(over) >= 2 else []
     if not notes.overview:
-        notes.message = why if not ready else "The language model's overview did not match the transcript, so it was dropped."
+        if not ready:
+            notes.message = why
+        elif not got_over:
+            notes.message = "The language model returned no overview. Try a bigger model or check backend\\storage\\llm_last.txt."
+        else:
+            notes.message = "The language model's overview did not match the transcript, so it was dropped."
     # keywords: model first (most frequent first), then rules only if the model gave too few
     seen, merged = set(), []
     for k, c in sorted(kws, key=lambda x: -x[1]):

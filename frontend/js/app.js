@@ -709,20 +709,33 @@ async function showSession(id, back, focus) {
       const pr = s.progress || { percent: 3, stage: "Starting" };
       wrap.append(h("div", { class: "card prog" }, h("div", { class: "row", style: "justify-content:space-between" }, h("b", {}, pr.stage), h("span", {}, pr.percent + "%")),
         h("div", { class: "bar" }, h("i", { style: "width:" + pr.percent + "%" })),
-        h("div", { class: "mut" }, "This page updates by itself. Long classes can take several minutes. You can leave this page; we will notify you when it is ready.")));
+        h("div", { class: "mut" }, "This page updates by itself. Long classes can take several minutes. You can leave this page; we will notify you when it is ready."),
+        isStaff ? h("div", { style: "margin-top:10px" }, h("button", { class: "small danger", onclick: async () => {
+          if (!(await ask("Stop processing this recording? You can start it again later.", "Stop"))) return;
+          act(async () => { await api("/sessions/" + id + "/cancel", { method: "POST" }); render(); }); } }, "Cancel processing")) : null));
       clearInterval(pollTimer); pollTimer = setInterval(render, 2500);
     } else clearInterval(pollTimer);
     if (s.status === "completed") {
-      wrap.append(h("h2", { id: "sec-transcript", style: "margin-top:16px" }, "Transcript ", s.transcript_hidden ? null : s.segments.some(x => x.speaker !== "Unlabeled") ? null : h("span", { class: "badge ph" }, "no speaker labels (teacher voice profile needed)")));
-      const t = h("div", {});
+      const canToggle = !s.transcript_hidden && s.segments.length > 0;
+      let trOpen = true;
+      try { trOpen = localStorage.getItem("boses_tr_open") !== "0"; } catch (_) {}
+      const t = h("div", { style: trOpen ? "" : "display:none" });
+      const tog = canToggle ? h("button", { class: "small", style: "margin-left:10px;vertical-align:middle", onclick: () => {
+        trOpen = !trOpen; t.style.display = trOpen ? "" : "none"; tog.textContent = trOpen ? "\u25BE Hide" : "\u25B8 Show";
+        try { localStorage.setItem("boses_tr_open", trOpen ? "1" : "0"); } catch (_) {} } }, trOpen ? "\u25BE Hide" : "\u25B8 Show") : null;
+      wrap.append(h("h2", { id: "sec-transcript", style: "margin-top:16px" }, "Transcript ", tog,
+        s.transcript_hidden ? null : s.segments.some(x => x.speaker !== "Unlabeled") ? null : h("span", { class: "badge ph" }, "no speaker labels (teacher voice profile needed)")));
       for (const x of s.segments) t.append(h("div", { class: "seg " + x.speaker }, h("div", { class: "meta" }, fmt(x.start), h("span", { class: "who" }, x.speaker)), h("div", {}, x.text), x.langs ? h("div", { class: "lg" }, langLine(x.langs)) : null));
       wrap.append(s.transcript_hidden ? h("div", { class: "mut" }, "Your teacher shares the summary, keywords and flashcards. The full transcript is for the teacher only.") : s.segments.length ? t : h("div", { class: "mut" }, "No speech detected."));
       if (isStaff) wrap.append(h("div", { class: "row", style: "margin:6px 0 2px" }, h("button", { class: "small", onclick: async () => {
         if (!(await ask("Run this recording again? The transcript, summary, keywords and flashcards are replaced. Spelling fixes and edited flashcards for this session are lost.", "Reprocess"))) return;
         act(async () => { await api("/sessions/" + id + "/process?redo=true&clean=" + (localStorage.getItem("boses_clean") || "light"), { method: "POST" }); render(); }); } }, "↻ Reprocess this recording"),
         h("button", { class: "small", onclick: async () => {
-          if (!(await ask("Rewrite the overview, keywords and flashcards from the transcript as it is now? Edited flashcards for this session are replaced. The audio is not processed again.", "Rewrite"))) return;
-          act(async () => { await api("/sessions/" + id + "/notes", { method: "POST" }); render(); }); } }, "✎ Rewrite summary & flashcards")));
+          if (!(await ask("Rewrite the key sentences, overview and keywords from the transcript as it is now? Flashcards are not changed.", "Rewrite"))) return;
+          act(async () => { await api("/sessions/" + id + "/notes?part=summary", { method: "POST" }); render(); }); } }, "✎ Rewrite overview & keywords"),
+        h("button", { class: "small", onclick: async () => {
+          if (!(await ask("Rewrite the flashcards from the transcript as it is now? Edited cards for this session are replaced. The overview is not changed.", "Rewrite"))) return;
+          act(async () => { await api("/sessions/" + id + "/notes?part=cards", { method: "POST" }); render(); }); } }, "✎ Rewrite flashcards")));
       if (s.corrections) wrap.append(h("div", { class: "mut", style: "margin-top:6px" }, s.corrections + " word(s) corrected by the teacher."));
       if (isStaff) wrap.append(spellingPanel(s, render));
       for (const sm of s.summaries) {
@@ -751,28 +764,22 @@ async function showSession(id, back, focus) {
   render().then(() => { if (focus) { const e = document.getElementById("sec-" + focus); if (e) e.scrollIntoView(); } });
 }
 
-/* ---------- Bisaya spelling suggestions (teacher approves each change) ---------- */
+/* ---------- Bisaya spelling: fixed automatically, every change can be undone ---------- */
 function spellingPanel(s, rerender) {
-  const box = h("div", { class: "card", style: "margin-top:14px;background:#fafbfc" });
-  box.append(h("div", { class: "row" }, h("b", {}, "Bisaya spelling check"), h("span", { class: "grow" }),
-    h("button", { onclick: () => act(async () => { await api("/sessions/" + s.id + "/spellcheck", { method: "POST" }); rerender(); }) }, s.fixes.length ? "Check again" : "Check spelling")));
-  box.append(h("p", { class: "mut", style: "margin:6px 0" }, "Words not found in the Cebuano dictionary. English, Tagalog and names are often flagged too: ignore those. Nothing changes unless you accept it."));
+  const box = h("div", { class: "card", style: "margin-top:14px;background:#fafbfc;padding:10px 14px" });
+  const fixed = s.fixes.filter(f => f.status === "accepted");
   const upd = (f, status, rep) => act(async () => { await api("/fixes/" + f.id, { method: "PATCH", json: { status, replacement: rep || null } }); rerender(); });
-  const pending = s.fixes.filter(f => f.status === "pending"), done = s.fixes.filter(f => f.status !== "pending");
-  if (!s.fixes.length) box.append(h("div", { class: "mut" }, "Not checked yet."));
-  for (const f of pending) {
-    const input = h("input", { placeholder: "type a replacement", style: "width:160px;margin:0" });
-    box.append(h("div", { class: "row", style: "padding:6px 0;border-top:1px solid #eef0f3" },
-      h("b", { style: "min-width:110px" }, f.word), h("span", { class: "mut" }, "use:"),
-      f.suggestions.map(x => h("button", { onclick: () => upd(f, "accepted", x) }, x)),
-      input, h("button", { onclick: () => upd(f, "accepted", input.value) }, "Accept"),
-      h("button", { onclick: () => upd(f, "ignored") }, "Ignore")));
-  }
-  if (done.length) {
-    box.append(h("div", { class: "mut", style: "margin-top:8px" }, "Reviewed"));
-    for (const f of done) box.append(h("div", { class: "row", style: "padding:3px 0" },
-      h("span", {}, f.status === "accepted" ? f.word + "  ->  " + f.replacement : f.word + "  (ignored)"),
-      h("button", { onclick: () => upd(f, "pending") }, "Undo")));
+  box.append(h("div", { class: "row" }, h("b", {}, "Spelling"), h("span", { class: "mut" }, fixed.length ? fixed.length + " word" + (fixed.length === 1 ? "" : "s") + " fixed automatically" : "Fixed automatically after processing"),
+    h("span", { class: "grow" }),
+    h("button", { class: "small", onclick: () => act(async () => { await api("/sessions/" + s.id + "/spellcheck", { method: "POST" }); rerender(); }) }, "Fix spelling again")));
+  if (fixed.length) {
+    const d = h("details", { style: "margin-top:6px" }, h("summary", { class: "mut", style: "cursor:pointer" }, "See what changed"));
+    const list = h("div", { style: "max-height:160px;overflow:auto;margin-top:6px" });
+    for (const f of fixed) list.append(h("div", { class: "row", style: "padding:2px 0" },
+      h("span", {}, f.word + "  \u2192  "), h("b", {}, f.replacement), h("span", { class: "grow" }),
+      h("button", { class: "small", onclick: () => upd(f, "ignored") }, "Undo")));
+    d.append(list);
+    box.append(d);
   }
   return box;
 }
