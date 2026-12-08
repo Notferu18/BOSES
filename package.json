@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "cebuano-stemmer": "^0.1.2"
+  }
+}

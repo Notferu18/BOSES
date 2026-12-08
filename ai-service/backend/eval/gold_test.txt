@@ -1,0 +1,41 @@
+# TEST set - written before the classifier; do NOT tune on it. Same format as gold_dev.txt
+Karong/c adlawa/c atong/c tun-an/c ang/c data/e structures/e
+Kinsa/c ang/c makasulti/c unsa/c ang/c algorithm/e
+Ang/f algorithm/e ay/f isang/f hakbang/f para/f sa/f paglutas/f ng/f problema/f
+Please/e read/e the/e instructions/e carefully/e before/e you/e answer/e
+Dili/c pa/c ko/c humana/c sa/c akong/c proyekto/c
+Bakit/f hindi/f gumagana/f yung/f code/e mo/f
+Mag-compile/e ta/c unya/c sa/c program/e para/c makita/c nato/c ang/c error/e
+Ang/c variable/e kay/c puy-anan/c sa/c value/e
+Tama/f ang/f sagot/f mo/f anak/f
+Mura/c og/c naay/c sayop/c sa/c imong/c syntax/e
+Remember/e that/e a/e loop/e repeats/e until/e the/e condition/e is/e false/e
+Kailangan/f mo/f munang/f i-save/e ang/f file/e bago/f isara/f
+Pagtuon/c og/c maayo/c kay/c naa/c tay/c quiz/e sa/c lunes/c
+Sino/f ang/f hindi/f pa/f nakakapasa/f ng/f assignment/e
+Ang/c function/e mobalik/c og/c value/e human/c niini/c
+Okay/e so/e next/e topic/e is/e arrays/e
+Wala/c koy/c nasabtan/c sa/c gihisgutan/c nimo/c sir/e
+Ipapakita/f ko/f sa/f inyo/f kung/f paano/f gumawa/f ng/f table/e
+Asa/c man/c ang/c laptop/e nga/c gigamit/c nato/c kagahapon/c
+Nag-print/e ako/f ng/f resulta/f sa/f screen/e
+Maayo/c kaayo/c ang/c imong/c output/e
+Ang/c array/e kay/c usa/c ka/c koleksyon/c sa/c mga/c value/e
+Tapos/f na/f ba/f kayo/f sa/f activity/e
+Mao/c nang/c mag-practice/e kamo/c sa/c balay/c
+Let's/e move/e on/e to/e the/e next/e slide/e
+Hinay-hinay/c lang/c ta/c para/c masabtan/c nato/c
+Mas/f madali/f kung/f gagamitin/f natin/f ang/f recursion/e
+Unsa/c ang/c output/e sa/c code/e nga/c ni/c
+Ihanda/f ninyo/f ang/f inyong/f laptop/e bukas/f
+Pasensya/c na/c kay/c nahuman/c na/c ang/c oras/c
+Ang/c loop/e kay/c nagarepeat/e hangtod/c mausab/c ang/c condition/e
+Nasaan/f na/f yung/f ating/f proyekto/f
+Gamita/c ang/c if/e statement/e aron/c mag-check/e sa/c condition/e
+Thank/e you/e class/e see/e you/e tomorrow/e
+Wala/c ko/c kasabot/c ngano/c nag-error/e ni/c
+Magkita/f tayo/f ulit/f sa/f susunod/f na/f lunes/f
+Kinahanglan/c natong/c mag-analyze/e sa/c data/e una/c
+Napakahirap/f ng/f exam/e kanina/f sir/e
+Ang/c teacher/e nagpasabot/c sa/c kahulugan/c sa/c variable/e
+Pila/c ang/c imong/c score/e sa/c quiz/e

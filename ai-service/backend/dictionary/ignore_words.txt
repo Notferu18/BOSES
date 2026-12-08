@@ -1,0 +1,11 @@
+# Words never flagged by check_spelling.py (one per line). Add more as you find false flags.
+# Common Bisaya function words: pronouns, particles, linkers.
+ako akong ako ko nako nako kanako ikaw ka nimo imo imong nimong kanimo siya iya iyang niya kaniya
+kita ta nato aton atong ato kanato kami mi namo amo amoa amoang kaniamo kamo mo ninyo inyo inyong kaninyo sila sa nila ila ilang kanila
+ang ang mga sa kang kay kani kana kato kini kana kadto ni na nga nang
+dili wala walay naa aduna adunay duna dunay may mao ayaw ayaw
+usa duha tulo upat lima unom pito walo siyam napulo
+unsa kinsa asa ngano ginsa kanus-a kanus-a pila
+pa na man lang lamang gyud gyod jud jod ra ba ni bitaw bitaw unya karon karun
+kay apan pero tungod aron og ug ug
+oo dili salamat
