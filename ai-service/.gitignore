@@ -15,3 +15,16 @@ logs/
 *.pt
 *.pth
 *.safetensors
+storage/
+boses_dev.db
+*.webm
+*.ogg
+ml/dataset/raw/
+ml/dataset/processed/
+ml/models/
+ml/outputs/
+ml/logs/
+backend/storage/
+backend/boses_dev.db
+backend/.env
+node_modules/
