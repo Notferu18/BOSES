@@ -65,6 +65,10 @@ def session_json(db: Session, s: ClassSession, viewer: User, detail: bool = Fals
          "flashcard_count": len(s.flashcards), "deck_status": deck_status(db, s.id)}
     if viewer.role == "student" and d["deck_status"] != "published":
         d["flashcard_count"] = 0
+    if s.status == "processing":
+        from .pipeline import PROGRESS
+        pct, stage = PROGRESS.get(s.id, (3, "Starting"))
+        d["progress"] = {"percent": pct, "stage": stage}
     if viewer.role != "student":
         d["hidden"] = s.hidden_by_teacher
         d["has_audio"] = bool(s.raw_path and Path(s.raw_path).exists())

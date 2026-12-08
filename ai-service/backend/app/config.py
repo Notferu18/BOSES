@@ -56,3 +56,24 @@ PASSWORD_MIN = 6
 CONSENT_DIR = STORAGE_DIR / "consents"
 CONSENT_DIR.mkdir(parents=True, exist_ok=True)
 MAX_CONSENT_MB = 10
+
+# Sign-up accepts only well-known mail providers (plus any school domains listed in BOSES_EXTRA_EMAIL_DOMAINS,
+# comma separated, e.g. deped.gov.ph,umindanao.edu.ph). Administrators can still add any address by hand.
+EMAIL_DOMAINS = set("""gmail.com googlemail.com yahoo.com yahoo.com.ph ymail.com rocketmail.com outlook.com outlook.ph hotmail.com
+hotmail.com.ph live.com msn.com icloud.com me.com mac.com proton.me protonmail.com pm.me zoho.com zohomail.com aol.com
+tuta.com tutanota.com tutamail.com tuta.io tutanota.de keemail.me gmx.com gmx.net gmx.us mail.com email.com yandex.com
+yandex.ru ya.ru""".split())
+EMAIL_DOMAINS |= {d.strip().lower() for d in os.environ.get("BOSES_EXTRA_EMAIL_DOMAINS", "").split(",") if d.strip()}
+
+# Email (needed for sign-up verification codes and "Forgot password"). Example for Gmail:
+#   BOSES_SMTP_HOST=smtp.gmail.com  BOSES_SMTP_PORT=587  BOSES_SMTP_USER=you@gmail.com
+#   BOSES_SMTP_PASSWORD=<16-character Google App Password>   BOSES_SMTP_SECURITY=starttls
+SMTP_HOST = os.environ.get("BOSES_SMTP_HOST", "")
+SMTP_PORT = int(os.environ.get("BOSES_SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("BOSES_SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("BOSES_SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("BOSES_SMTP_FROM", "") or SMTP_USER
+SMTP_SECURITY = os.environ.get("BOSES_SMTP_SECURITY", "starttls")  # starttls | ssl | none
+# auto = verify by email when SMTP is set up; on = always (fails if no SMTP); off = never; dev = print the code in the server window
+EMAIL_VERIFY = os.environ.get("BOSES_EMAIL_VERIFY", "auto").lower()
+CODE_MINUTES = 15

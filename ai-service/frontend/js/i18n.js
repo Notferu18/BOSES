@@ -5,6 +5,10 @@ const LKEY = "boses_lang";
 function lang() { try { return localStorage.getItem(LKEY) || "en"; } catch (_) { return "en"; } }
 
 const FIL = {
+  "Forgot password?": "Nakalimutan ang password?", "Check your email": "Tingnan ang iyong email", "Confirm email": "Kumpirmahin ang email", "Send a new code": "Magpadala ng bagong code",
+  "Back to log in": "Bumalik sa pag-log in", "Reset your password": "I-reset ang iyong password", "Send code": "Ipadala ang code", "Enter the code": "Ilagay ang code", "Change password": "Palitan ang password",
+  "Notifications": "Mga abiso", "Mark all read": "Markahan lahat bilang nabasa", "Nothing new.": "Walang bago.", "Activity Log": "Talaan ng Aktibidad", "All actions": "Lahat ng aksyon",
+  "Mark verified": "Markahang beripikado", "email not confirmed": "hindi pa kumpirmado ang email", "Who": "Sino", "When": "Kailan", "Details": "Detalye", "Action": "Aksyon",
   "Log in": "Mag-log in", "Please log in again": "Mag-log in muli", "Email": "Email", "Password": "Password", "New here?": "Bago ka rito?",
   "Create an account": "Gumawa ng account", "Create account": "Gumawa ng account", "Already have an account?": "May account ka na?",
   "Classroom speech transcription for Bisaya, Tagalog and English lessons.": "Transcription ng pagsasalita sa klase para sa mga aralin sa Bisaya, Tagalog at Ingles.",
@@ -27,7 +31,7 @@ const FIL = {
   "Share this code with students to let them join your class.": "Ibahagi ang code na ito sa mga mag-aaral para makasali sa klase mo.", "Joining is closed for this class.": "Sarado ang pagsali sa klase na ito.",
   "Recent Sessions": "Mga Kamakailang Session", "No recordings yet.": "Wala pang recording.", "View →": "Tingnan →", "Sessions This Week": "Mga Session Ngayong Linggo", "last 7 days": "nakaraang 7 araw",
   "Avg. Session Length": "Karaniwang Haba ng Session", "across all sessions": "sa lahat ng session", "Waiting To Process": "Naghihintay ma-proseso", "need your attention": "kailangan ng iyong pansin",
-  "Subject (optional)": "Asignatura (opsyonal)", "Record a class, then open it to process and review": "Mag-record ng klase, saka buksan para iproseso at suriin",
+  "Subject, e.g. Creative Writing": "Asignatura, hal. Creative Writing", "Record a class, then open it to process and review": "Mag-record ng klase, saka buksan para iproseso at suriin",
   "Create a class": "Gumawa ng klase", "Create class and get join code": "Gumawa ng klase at kunin ang code", "Your classes": "Iyong mga klase", "All sessions": "Lahat ng session",
   "No classes yet. Create your first class above.": "Wala pang klase. Gumawa ng una sa itaas.", "No subject": "Walang asignatura", "Record for class:": "Mag-record para sa klase:", "Record a class": "Mag-record ng klase",
   "Create a class first, then you can record here.": "Gumawa muna ng klase, saka makakapag-record dito.", "Title": "Pamagat", "< All classes": "< Lahat ng klase",

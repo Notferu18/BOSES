@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 from collections import defaultdict
@@ -14,10 +15,11 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import admin, classes, consent, flashcards, language, pipeline, speakers, spelling
+from . import account, admin, classes, consent, flashcards, language, mailer, pipeline, speakers, spelling
+from .notify import admin_ids, audit, notify
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
-from .config import (ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
+from .config import (EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
                      STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
 from .db import Base, engine, get_db
 from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User, WordFix
@@ -29,6 +31,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:8001", "http
                    allow_methods=["*"], allow_headers=["*"])
 app.include_router(classes.router)
 app.include_router(admin.router)
+app.include_router(account.router)
 app.include_router(consent.router)
 app.include_router(flashcards.router)
 app.include_router(language.router)
@@ -42,6 +45,7 @@ class Register(BaseModel):
     agree: bool = False
 
 
+EMAIL_RE = re.compile(r"^[a-z0-9][a-z0-9._%+\-]{0,63}@[a-z0-9.\-]+\.[a-z]{2,}$")
 _signups = defaultdict(list)  # ip -> timestamps (simple limit against mass sign-ups)
 
 
@@ -49,7 +53,8 @@ _signups = defaultdict(list)  # ip -> timestamps (simple limit against mass sign
 def signup_options():
     """Tells the login page which sign-up choices to show."""
     return {"student": STUDENT_SIGNUP != "off", "teacher": TEACHER_SIGNUP != "off",
-            "teacher_needs_approval": TEACHER_SIGNUP == "approval", "password_min": PASSWORD_MIN}
+            "teacher_needs_approval": TEACHER_SIGNUP == "approval", "password_min": PASSWORD_MIN,
+            "verify_email": mailer.mode() != "off", "reset_by_email": mailer.mode() != "off"}
 
 
 @app.post("/api/register")
@@ -66,8 +71,10 @@ def register(body: Register, request: Request, db: Session = Depends(get_db)):
     if len(_signups[ip]) >= 10:
         raise HTTPException(429, "Too many sign-ups from this device. Try again later.")
     name, email = body.name.strip(), body.email.strip().lower()
-    if not name or "@" not in email or "." not in email.split("@")[-1]:
-        raise HTTPException(400, "Enter your name and a valid email")
+    if not name or not EMAIL_RE.match(email) or ".." in email:
+        raise HTTPException(400, "Enter your name and a valid email address")
+    if email.rsplit("@", 1)[1] not in EMAIL_DOMAINS:
+        raise HTTPException(400, "Use an email from a real provider such as Gmail, Yahoo, Outlook, iCloud, Proton, Zoho, AOL, Tuta, GMX, Mail.com or Yandex")
     if len(body.password) < PASSWORD_MIN:
         raise HTTPException(400, f"Password must be at least {PASSWORD_MIN} characters")
     if not body.agree:
@@ -77,6 +84,20 @@ def register(body: Register, request: Request, db: Session = Depends(get_db)):
     pending = role == "teacher" and mode == "approval"
     u = User(name=name, email=email, password_hash=hash_password(body.password), role=role, is_active=not pending)
     db.add(u)
+    db.flush()
+    if mailer.mode() != "off":  # confirm the mailbox first; the account stays locked until the code is entered
+        try:
+            account.issue_code(db, u, "verify", force=True)
+        except HTTPException:
+            db.rollback()
+            raise
+        audit(db, u, "signup", f"{role} {email} (waiting for email confirmation)")
+        db.commit()
+        _signups[ip].append(now)
+        return {"verify": True, "email": email}
+    audit(db, u, "signup", f"{role} {email}")
+    if pending:
+        notify(db, admin_ids(db), "pending", f"{u.name} signed up as a teacher and is waiting for approval", "nav:users")
     db.commit()
     _signups[ip].append(now)
     if pending:
@@ -94,13 +115,28 @@ def health():
     return {"status": "ok", "fake_ai": FAKE_AI}
 
 
+_fails = defaultdict(list)  # (ip, email) -> failed login times
+
+
 @app.post("/api/login")
-def login(body: Login, db: Session = Depends(get_db)):
-    u = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+def login(body: Login, request: Request, db: Session = Depends(get_db)):
+    email = body.email.strip().lower()
+    key = (request.client.host if request.client else "?", email)
+    now = time.time()
+    _fails[key] = [t for t in _fails[key] if now - t < 600]
+    if len(_fails[key]) >= 6:
+        raise HTTPException(429, "Too many wrong attempts. Wait a few minutes and try again.")
+    u = db.scalar(select(User).where(User.email == email))
     if u is None or not verify_password(body.password, u.password_hash):
+        _fails[key].append(now)
         raise HTTPException(401, "Wrong email or password")
+    if account.pending_verify(db, u.id):
+        raise HTTPException(403, "Verify your email first: enter the code we sent you.")
     if not u.is_active:
         raise HTTPException(403, "This account is not active. Teacher accounts need administrator approval; otherwise contact the administrator.")
+    _fails.pop(key, None)
+    audit(db, u, "login", u.role)
+    db.commit()
     return {"token": make_token(u), "user": user_json(u)}
 
 
@@ -252,6 +288,7 @@ def process(sid: int, bg: BackgroundTasks, user: User = Depends(require_role("te
     if s.status == "completed":
         raise HTTPException(409, "Already processed")
     s.status, s.error = "processing", None
+    audit(db, user, "session_processed", s.title)
     db.commit()
     bg.add_task(pipeline.run, s.id)
     return session_json(db, s, user)
@@ -309,6 +346,8 @@ def get_audio(sid: int, user: User = Depends(require_role("admin")), db: Session
     s = get_session_or_404(db, sid, user)
     if not s.raw_path or not Path(s.raw_path).exists():
         raise HTTPException(404, "Raw audio file not found")
+    audit(db, user, "raw_audio_downloaded", s.title)
+    db.commit()
     return FileResponse(s.raw_path, filename=f"session_{s.id}{Path(s.raw_path).suffix}")
 
 
@@ -329,9 +368,11 @@ def delete_session(sid: int, user: User = Depends(require_role("teacher", "admin
         raise HTTPException(409, "Wait until processing finishes")
     if user.role == "teacher":
         s.hidden_by_teacher = True
+        audit(db, user, "session_hidden", s.title)
         db.commit()
         return {"hidden": sid}
     delete_session_files(s)
+    audit(db, user, "session_deleted", s.title)
     db.delete(s)
     db.commit()
     return {"deleted": sid}

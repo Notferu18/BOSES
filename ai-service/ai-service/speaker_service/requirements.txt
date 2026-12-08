@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+python-multipart
+soundfile
+numpy
+# plus (install separately, see docs/SPEAKER.md):  torch  and  nemo_toolkit[asr]

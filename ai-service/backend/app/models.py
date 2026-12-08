@@ -160,3 +160,47 @@ class FlashcardProgress(Base):
     student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     card_id: Mapped[int] = mapped_column(ForeignKey("flashcards.id"), index=True)
     seen_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class EmailCode(Base):
+    """A pending 6-digit code for verifying an email address or resetting a password. A user with a pending
+    'verify' row has not confirmed their email yet (accounts that existed before have no row = verified)."""
+    __tablename__ = "email_codes"
+    __table_args__ = (UniqueConstraint("user_id", "purpose", name="uq_code_user_purpose"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(10))  # verify | reset
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # ready | failed | lesson | deck | joined | pending
+    text: Mapped[str] = mapped_column(String(300))
+    link: Mapped[str | None] = mapped_column(String(60), nullable=True)  # session:12 | nav:users
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class UserPref(Base):
+    """Per-account settings (notification toggles, density, interface language) kept as JSON."""
+    __tablename__ = "user_prefs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    data: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class AuditLog(Base):
+    """Who did what, for the administrator's Activity Log (RA 10173 accountability)."""
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    user_name: Mapped[str] = mapped_column(String(120), default="")
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)

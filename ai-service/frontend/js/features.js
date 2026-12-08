@@ -293,3 +293,82 @@ async function askText(msg, type) {
 }
 
 function adminPw() { return askText("Administrator accounts are sensitive. Type YOUR password to confirm:"); }
+
+
+/* ======================= EMAIL CODE, FORGOT PASSWORD, ACTIVITY LOG ======================= */
+function authShell(card) {
+  clear(root);
+  root.append(h("div", { style: "max-width:410px;margin:70px auto;padding:0 16px" },
+    h("div", { class: "row", style: "justify-content:space-between;margin:0 0 22px 8px" }, h("div", { style: "font:30px var(--disp);background:var(--sky);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);display:inline-block;padding:4px 18px;transform:rotate(-3deg)" }, "BOSES"), langSwitch()),
+    card));
+}
+function codeInput() { return h("input", { type: "text", inputmode: "numeric", maxlength: 6, placeholder: "6-digit code", autocomplete: "one-time-code", style: "font-size:22px;letter-spacing:6px;text-align:center" }); }
+function resendLink(fn) {
+  let wait = 0, t = null; const a = h("a", { href: "#" }, "Send a new code");
+  const paint = () => { a.textContent = wait > 0 ? "Send a new code (" + wait + "s)" : "Send a new code"; };
+  a.onclick = async ev => { ev.preventDefault(); if (wait > 0) return; try { await fn(); toast("A new code was sent", "ok"); } catch (e) { toast(e.message, "err"); return; }
+    wait = 60; paint(); clearInterval(t); t = setInterval(() => { wait--; paint(); if (wait <= 0) clearInterval(t); }, 1000); };
+  return a;
+}
+function showVerify(email, resend) {
+  const msg = h("div", { class: "err" }), code = codeInput();
+  const go = async () => {
+    msg.textContent = "";
+    try {
+      const d = await api("/verify-email", { method: "POST", json: { email, code: code.value.trim() } });
+      if (d.pending) { toast(d.message, "ok"); return showLogin(); }
+      token = d.token; user = d.user; sessionStorage.setItem("boses_token", token); start();
+    } catch (e) { msg.textContent = e.message; }
+  };
+  code.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); });
+  authShell(h("div", { class: "card" }, h("h2", {}, "Check your email"),
+    h("p", { class: "mut" }, "We sent a 6-digit code to ", h("b", {}, email), ". Enter it below to confirm this is your mailbox. It works for 15 minutes."),
+    code, h("button", { class: "primary", onclick: go }, "Confirm email"), msg,
+    h("p", { class: "mut", style: "margin:14px 0 0" }, resendLink(() => api("/resend-code", { method: "POST", json: { email } })), "  ·  ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showLogin(); } }, "Back to log in"))));
+  if (resend) api("/resend-code", { method: "POST", json: { email } }).catch(() => {});
+}
+function showForgot(prefill) {
+  const msg = h("div", { class: "err" }), email = h("input", { type: "email", placeholder: "Your account email", value: prefill || "" });
+  const go = async () => {
+    msg.textContent = "";
+    try { await api("/forgot", { method: "POST", json: { email: email.value.trim() } }); showReset(email.value.trim().toLowerCase()); }
+    catch (e) { msg.textContent = e.message; }
+  };
+  email.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); });
+  authShell(h("div", { class: "card" }, h("h2", {}, "Reset your password"), h("p", { class: "mut" }, "Enter your email and we will send you a 6-digit code."),
+    email, h("button", { class: "primary", onclick: go }, "Send code"), msg,
+    h("p", { class: "mut", style: "margin:14px 0 0" }, h("a", { href: "#", onclick: ev => { ev.preventDefault(); showLogin(); } }, "Back to log in"))));
+}
+function showReset(email) {
+  const msg = h("div", { class: "err" }), code = codeInput();
+  const pw = h("input", { type: "password", placeholder: "New password (" + cfg.password_min + "+ characters)", autocomplete: "new-password" });
+  const go = async () => {
+    msg.textContent = "";
+    try { await api("/reset", { method: "POST", json: { email, code: code.value.trim(), new: pw.value } }); toast("Password changed. Log in with the new one.", "ok"); showLogin(); }
+    catch (e) { msg.textContent = e.message; }
+  };
+  authShell(h("div", { class: "card" }, h("h2", {}, "Enter the code"), h("p", { class: "mut" }, "If ", h("b", {}, email), " has an account, a code is on its way."),
+    code, pw, h("button", { class: "primary", onclick: go }, "Change password"), msg,
+    h("p", { class: "mut", style: "margin:14px 0 0" }, resendLink(() => api("/forgot", { method: "POST", json: { email } })), "  ·  ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showLogin(); } }, "Back to log in"))));
+}
+
+const AUDIT_LABEL = { login: "Logged in", signup: "Signed up", email_verified: "Confirmed email", password_reset: "Reset password (email)", password_reset_by_admin: "Password reset by admin",
+  user_created: "User created", user_deleted: "User deleted", role_changed: "Role changed", account_enabled: "Account enabled", account_disabled: "Account disabled",
+  email_marked_verified: "Email marked verified", session_processed: "Processed a recording", session_hidden: "Hid a session", session_deleted: "Deleted a session",
+  raw_audio_downloaded: "Downloaded raw audio", deck_published: "Published flashcards" };
+async function auditPage() {
+  const body = h("div", { class: "card" }, "Loading..."), sel = h("select", { style: "width:auto;margin:0" });
+  async function load() {
+    try {
+      const d = await api("/admin/audit?limit=300" + (sel.value ? "&action=" + sel.value : "")); clear(body);
+      if (!sel.options.length) { sel.append(h("option", { value: "" }, "All actions"), ...d.actions.map(x => h("option", { value: x }, AUDIT_LABEL[x] || x))); }
+      if (!d.items.length) return body.append(empty("Nothing recorded yet."));
+      const t = h("table", {}, th2("When", "Who", "Action", "Details"));
+      for (const r of d.items) t.append(h("tr", {}, h("td", { class: "mut", style: "white-space:nowrap" }, new Date(r.at).toLocaleString()), h("td", {}, r.who), h("td", {}, h("span", { class: "badge" }, AUDIT_LABEL[r.action] || r.action)), h("td", { class: "mut" }, r.detail)));
+      body.append(t);
+    } catch (e) { clear(body); body.append(h("div", { class: "err" }, e.message)); }
+  }
+  sel.onchange = load;
+  page(hero("Activity Log", "Who did what: sign-ins, account changes, recordings and raw-audio access (RA 10173 accountability)"), h("div", { class: "row", style: "margin-bottom:10px" }, sel), body);
+  load();
+}

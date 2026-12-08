@@ -35,9 +35,10 @@ async function api(path, opts = {}) {
 }
 async function act(fn) { try { await fn(); } catch (e) { toast(e.message, "err"); } }
 
+let noteTimer = null;
 function logout() {
   token = null; user = null; sessionStorage.removeItem("boses_token");
-  clearInterval(pollTimer); document.onclick = null; document.body.classList.remove("compact"); showLogin();
+  clearInterval(pollTimer); clearInterval(noteTimer); document.title = "BOSES"; document.onclick = null; PREFS = { done: true, fail: true, compact: false }; document.body.classList.remove("compact"); showLogin();
 }
 
 /* ---------- login ---------- */
@@ -51,13 +52,17 @@ function showLogin() {
     try {
       const d = await api("/login", { method: "POST", json: { email: email.value, password: pw.value } });
       token = d.token; user = d.user; sessionStorage.setItem("boses_token", token); start();
-    } catch (e) { msg.textContent = e.message; }
+    } catch (e) {
+      if (/Verify your email/.test(e.message)) return showVerify(email.value.trim().toLowerCase(), true);
+      msg.textContent = e.message;
+    }
   };
   pw.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); });
   root.append(h("div", { style: "max-width:400px;margin:70px auto;padding:0 16px" },
     h("div", { class: "row", style: "justify-content:space-between;margin:0 0 22px 8px" }, h("div", { style: "font:30px var(--disp);background:var(--sky);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);display:inline-block;padding:4px 18px;transform:rotate(-3deg)" }, "BOSES"), langSwitch()),
     h("div", { class: "card" }, h("h2", {}, "Log in"), email, pw, h("button", { class: "primary", onclick: go }, "Log in"), msg,
-      h("p", { class: "mut", style: "margin:14px 0 0" }, "New here? ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showSignup(); } }, "Create an account"))),
+      h("p", { class: "mut", style: "margin:12px 0 0" }, h("a", { href: "#", onclick: ev => { ev.preventDefault(); showForgot(email.value.trim()); } }, "Forgot password?")),
+      h("p", { class: "mut", style: "margin:8px 0 0" }, "New here? ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showSignup(); } }, "Create an account"))),
     h("p", { class: "mut", style: "margin-top:18px" }, "Classroom speech transcription for Bisaya, Tagalog and English lessons.")));
 }
 
@@ -82,6 +87,7 @@ async function showSignup() {
     if (pw.value !== pw2.value) { msg.textContent = "The two passwords do not match."; return; }
     try {
       const d = await api("/register", { method: "POST", json: { name: name.value, email: email.value, password: pw.value, role: role.value, agree: agree.checked } });
+      if (d.verify) return showVerify(d.email, false);
       if (d.pending) { ok.textContent = d.message; return; }
       token = d.token; user = d.user; sessionStorage.setItem("boses_token", token); start();
     } catch (e) { msg.textContent = e.message; }
@@ -98,9 +104,18 @@ async function showSignup() {
 /* ======================= APP SHELL (header + sidebar, all roles) ======================= */
 let cfg = { student_transcript: true, password_min: 6 };
 let current = "dash", navList = [];
-const PREF = "boses_prefs";
-function prefs() { try { return Object.assign({ done: true, fail: true, compact: false }, JSON.parse(localStorage.getItem(PREF) || "{}")); } catch (_) { return { done: true, fail: true, compact: false }; } }
-function setPref(k, v) { const p = prefs(); p[k] = v; try { localStorage.setItem(PREF, JSON.stringify(p)); } catch (_) {} document.body.classList.toggle("compact", !!prefs().compact); }
+let PREFS = { done: true, fail: true, compact: false };  // this account's settings, kept on the server
+function prefs() { return PREFS; }
+function setPref(k, v) {
+  PREFS[k] = v; document.body.classList.toggle("compact", !!PREFS.compact);
+  api("/me/prefs", { method: "PUT", json: { [k]: v } }).catch(() => {});
+}
+async function loadPrefs() {
+  PREFS = { done: true, fail: true, compact: false };
+  try { Object.assign(PREFS, await api("/me/prefs")); } catch (_) {}
+  if (PREFS.lang && PREFS.lang !== lang()) setLang(PREFS.lang);
+  document.body.classList.toggle("compact", !!PREFS.compact);
+}
 function greet() { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; }
 function ago(iso) { const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; }
 function initials(n) { return n.split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("") || "?"; }
@@ -116,7 +131,7 @@ function navFor(role) {
   if (role === "student") return [["dash", "Dashboard", "⊞", studentDash], ["sessions", "My Sessions", "▦", studentSessions],
     ...(cfg.student_transcript ? [["transcripts", "Transcripts", "≡", () => sessionList("transcript")]] : []),
     ["summaries", "Summaries", "◈", () => sessionList("summary")], ["flashcards", "Flashcards", "⬡", flashcardsStudent], ...tail];
-  return [["dash", "Admin Dashboard", "⊞", adminDash], ["lang", "Language Analytics", "◍", languagePage], ["audio", "Raw Audio", "▶", adminAudio], ["users", "User Management", "▦", adminUsers], ...tail];
+  return [["dash", "Admin Dashboard", "⊞", adminDash], ["lang", "Language Analytics", "◍", languagePage], ["audio", "Raw Audio", "▶", adminAudio], ["users", "User Management", "▦", adminUsers], ["audit", "Activity Log", "☰", auditPage], ...tail];
 }
 
 function go(key, hl) {
@@ -146,42 +161,46 @@ function headerBar() {
     h("div", { class: "pophead" }, h("b", { id: "hdrname" }, user.name), h("div", { class: "mut" }, label)),
     h("button", { class: "popitem", onclick: () => { abox.classList.add("hidden"); go("settings"); } }, "Settings"),
     h("button", { class: "popitem red", onclick: logout }, "Log out"));
-  const seenKey = "boses_seen_" + user.id;
-  let items = [];
-  async function loadNotes() {
-    const p = prefs(); items = [];
+  let items = [], unread = 0, known = null;
+  const KIND_PREF = { ready: "done", lesson: "done", failed: "fail" };
+  const ICON = { ready: "✔", lesson: "📖", deck: "⬡", failed: "⚠", joined: "＋", pending: "⏳" };
+  async function loadNotes(quiet) {
     try {
-      if (user.role === "admin") {
-        const st = await api("/admin/stats");
-        if (st.inactive_teachers) items.push({ text: st.inactive_teachers + " teacher account(s) waiting for approval", at: "9999", to: "users" });
-        for (const s of (await api("/admin/sessions")).slice(0, 15)) if (s.status === "failed" && p.fail) items.push({ text: "“" + s.title + "” failed to process", at: s.created_at });
-      } else {
-        for (const s of (await api("/sessions")).slice(0, 20)) {
-          if (s.status === "completed" && p.done) items.push({ text: user.role === "student" ? "New lesson available: " + s.title : "“" + s.title + "” is ready: transcript and summary", at: s.created_at });
-          else if (s.status === "failed" && p.fail && user.role === "teacher") items.push({ text: "“" + s.title + "” failed to process", at: s.created_at });
-        }
-      }
+      const d = await api("/notifications");
+      items = d.items.filter(n => !(KIND_PREF[n.kind] && prefs()[KIND_PREF[n.kind]] === false));
+      unread = items.filter(n => !n.read).length;
+      const fresh = items.filter(n => !n.read && known && !known.has(n.id));
+      known = new Set(items.map(n => n.id));
+      fresh.slice(0, 2).forEach(n => toast(n.text, n.kind === "failed" ? "err" : "ok"));
+      dot.textContent = unread > 9 ? "9+" : String(unread || "");
+      dot.classList.toggle("hidden", !unread);
+      document.title = unread ? "(" + unread + ") BOSES" : "BOSES";
     } catch (_) {}
-    items.sort((a, b) => (a.at < b.at ? 1 : -1)); items = items.slice(0, 6);
-    let seen = ""; try { seen = localStorage.getItem(seenKey) || ""; } catch (_) {}
-    dot.classList.toggle("hidden", !items.some(i => i.at > seen));
+  }
+  function openNote(n) {
+    nbox.classList.add("hidden");
+    if (!n.read) api("/notifications/read", { method: "POST", json: { ids: [n.id] } }).then(() => loadNotes());
+    if (!n.link) return;
+    const [k, v] = n.link.split(":");
+    if (k === "session") { try { showSession(+v); } catch (_) {} } else if (k === "nav") go(v);
   }
   function drawNotes() {
-    clear(nbox); nbox.append(h("div", { class: "pophead navy" }, "Notifications"));
+    clear(nbox);
+    nbox.append(h("div", { class: "pophead navy row", style: "justify-content:space-between" }, h("span", {}, "Notifications"),
+      unread ? h("button", { class: "small", style: "margin:0", onclick: async () => { await api("/notifications/read", { method: "POST", json: {} }); await loadNotes(); drawNotes(); } }, "Mark all read") : null));
     if (!items.length) nbox.append(h("div", { class: "popitem plain" }, "Nothing new."));
-    for (const i of items) nbox.append(h("div", { class: "popitem plain" + (i.to ? " link" : ""), onclick: i.to ? () => { nbox.classList.add("hidden"); go(i.to); } : null },
-      h("div", {}, i.text), i.at < "9999" ? h("div", { class: "when" }, ago(i.at)) : null));
+    for (const n of items.slice(0, 8)) nbox.append(h("div", { class: "popitem plain link", style: n.read ? "opacity:.6" : "font-weight:700", onclick: () => openNote(n) },
+      h("div", {}, (ICON[n.kind] || "•") + " " + n.text), h("div", { class: "when" }, ago(n.at))));
   }
   bell.onclick = async ev => {
     ev.stopPropagation(); abox.classList.add("hidden");
-    if (nbox.classList.contains("hidden")) { await loadNotes(); drawNotes(); nbox.classList.remove("hidden"); dot.classList.add("hidden");
-      try { localStorage.setItem(seenKey, new Date().toISOString().slice(0, 19)); } catch (_) {} }
+    if (nbox.classList.contains("hidden")) { await loadNotes(); drawNotes(); nbox.classList.remove("hidden"); }
     else nbox.classList.add("hidden");
   };
   avatar.onclick = ev => { ev.stopPropagation(); nbox.classList.add("hidden"); abox.classList.toggle("hidden"); };
   nbox.onclick = abox.onclick = ev => ev.stopPropagation();
   document.onclick = () => { nbox.classList.add("hidden"); abox.classList.add("hidden"); };
-  loadNotes();
+  loadNotes(); clearInterval(noteTimer); noteTimer = setInterval(() => { if (document.visibilityState === "visible") loadNotes(); }, 15000);
   return h("header", { class: "top" }, h("b", {}, "BOSES"), h("span", { class: "grow" }),
     h("div", { class: "rel" }, bell, nbox), h("span", { class: "role-pill " + user.role }, label),
     h("span", { class: "hname", id: "hdrname2" }, user.name), h("div", { class: "rel" }, avatar, abox));
@@ -190,6 +209,7 @@ function headerBar() {
 async function start() {
   if (!user) { try { user = await api("/me"); } catch (_) { return showLogin(); } }
   try { cfg = Object.assign(cfg, await api("/config")); } catch (_) {}
+  await loadPrefs();
   buildShell(); go("dash");
 }
 
@@ -246,8 +266,8 @@ async function teacherDash() {
 }
 
 async function teacherSessions() {
-  const name = h("input", { type: "text", placeholder: "Class name, e.g. Database Management - 11 STEM A" });
-  const subj = h("input", { type: "text", placeholder: "Subject (optional)" });
+  const name = h("input", { type: "text", placeholder: "Class name, e.g. Creative Writing - 12 HUMSS A" });
+  const subj = h("input", { type: "text", placeholder: "Subject, e.g. Creative Writing" });
   const recBox = h("div", {}), list = h("div", { class: "grid" }, "Loading..."), tbl = h("div", { class: "card" }, "Loading...");
   const create = () => act(async () => { await api("/classes", { method: "POST", json: { name: name.value, subject: subj.value } }); teacherSessions(); });
   page(hero("Sessions", "Record a class, then open it to process and review"), recBox,
@@ -491,8 +511,9 @@ async function adminUsers() {
         t.append(h("tr", {}, h("td", {}, h("b", {}, u.name), h("div", { class: "mut" }, u.email)), h("td", {}, sel),
           h("td", { class: "mut" }, u.role === "teacher" ? u.sessions + " session(s)" : u.role === "student" ? u.classes + " class(es)" : "-"),
           h("td", {}, u.role === "teacher" ? h("span", { class: "badge " + (u.voice_enrolled ? "s-completed" : "") }, u.voice_enrolled ? "Enrolled ✓" : "Not enrolled") : h("span", { class: "mut" }, "—")),
-          h("td", {}, u.is_active ? h("span", { class: "ok" }, "active") : h("span", { class: waiting ? "badge s-recorded" : "err" }, waiting ? "waiting for approval" : "inactive")),
+          h("td", {}, u.email_verified === false ? h("span", { class: "badge s-recorded" }, "email not confirmed") : null, u.is_active ? h("span", { class: "ok" }, "active") : h("span", { class: waiting ? "badge s-recorded" : "err" }, waiting ? "waiting for approval" : "inactive")),
           h("td", {}, h("div", { class: "row" },
+            u.email_verified === false ? h("button", { class: "small", onclick: () => act(async () => { await api("/admin/users/" + u.id + "/verify", { method: "POST" }); load(); }) }, "Mark verified") : null,
             h("button", { class: "small" + (waiting ? " blue" : ""), onclick: () => act(async () => { await api("/admin/users/" + u.id, { method: "PATCH", json: { is_active: !u.is_active } }); load(); }) }, u.is_active ? "Disable" : waiting ? "Approve" : "Enable"),
             h("button", { class: "small", onclick: async () => { const p = await askText("New password for " + u.name + " (6+ characters):"); if (p) act(async () => { let cp; if (u.role === "admin" && u.id !== user.id) { cp = await adminPw(); if (!cp) return; } await api("/admin/users/" + u.id, { method: "PATCH", json: { password: p, confirm_password: cp } }); toast("Password changed ✓", "ok"); }); } }, "Reset password"),
             h("button", { class: "small danger", onclick: async () => { if (await ask("Delete " + u.name + "?")) act(async () => { await api("/admin/users/" + u.id, { method: "DELETE" }); load(); }); } }, "Delete")))));
@@ -678,8 +699,11 @@ async function showSession(id, back, focus) {
         s.status === "failed" ? "Retry processing" : "Process this recording")));
     }
     if (s.status === "processing") {
-      wrap.append(h("p", { class: "mut" }, "Processing... this page updates by itself. Long classes can take several minutes."));
-      clearInterval(pollTimer); pollTimer = setInterval(render, 4000);
+      const pr = s.progress || { percent: 3, stage: "Starting" };
+      wrap.append(h("div", { class: "card prog" }, h("div", { class: "row", style: "justify-content:space-between" }, h("b", {}, pr.stage), h("span", {}, pr.percent + "%")),
+        h("div", { class: "bar" }, h("i", { style: "width:" + pr.percent + "%" })),
+        h("div", { class: "mut" }, "This page updates by itself. Long classes can take several minutes. You can leave this page; we will notify you when it is ready.")));
+      clearInterval(pollTimer); pollTimer = setInterval(render, 2500);
     } else clearInterval(pollTimer);
     if (s.status === "completed") {
       wrap.append(h("h2", { id: "sec-transcript", style: "margin-top:16px" }, "Transcript ", s.transcript_hidden ? null : s.segments.some(x => x.speaker !== "Unlabeled") ? null : h("span", { class: "badge ph" }, "no speaker labels (teacher voice profile needed)")));

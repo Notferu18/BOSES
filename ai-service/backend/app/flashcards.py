@@ -13,6 +13,7 @@ from . import nlp_placeholder as nlp
 from .common import deck_status, is_enrolled
 from .db import get_db
 from .models import (ClassSession, Classroom, Enrollment, Flashcard, FlashcardDeck, FlashcardProgress, User, now)
+from .notify import audit, notify
 from .security import current_user, require_role
 
 router = APIRouter(prefix="/api", tags=["flashcards"])
@@ -85,9 +86,14 @@ def save_deck(sid: int, body: DeckIn, user: User = Depends(require_role("teacher
             db.delete(c)
     deck = db.scalar(select(FlashcardDeck).where(FlashcardDeck.session_id == s.id))
     if deck is None:
-        deck = FlashcardDeck(session_id=s.id)
+        deck = FlashcardDeck(session_id=s.id, status="draft")
         db.add(deck)
+    was = deck.status
     deck.status, deck.updated_at = body.status, now()
+    if body.status == "published" and was != "published":
+        ids = [i for (i,) in db.execute(select(Enrollment.student_id).where(Enrollment.classroom_id == s.classroom_id))]
+        notify(db, ids, "deck", f"New flashcards: {s.title}", "nav:flashcards")
+        audit(db, user, "deck_published", s.title)
     db.commit()
     db.refresh(s)
     return get_deck(sid, user, db)

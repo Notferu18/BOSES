@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from .common import class_json, delete_session_files, is_enrolled, new_code, session_json, user_json
 from .db import get_db
 from .models import ClassSession, Classroom, Enrollment, User
+from .notify import notify
 from .security import current_user, require_role
 
 router = APIRouter(prefix="/api/classes", tags=["classes"])
@@ -69,6 +70,7 @@ def join_class(body: JoinBody, user: User = Depends(require_role("student")),
         raise HTTPException(404, "Invalid or closed class code")
     if not is_enrolled(db, c.id, user.id):
         db.add(Enrollment(classroom_id=c.id, student_id=user.id))
+        notify(db, [c.teacher_id], "joined", f"{user.name} joined {c.name}", "nav:logs")
         db.commit()
     return class_json(db, c, user)
 

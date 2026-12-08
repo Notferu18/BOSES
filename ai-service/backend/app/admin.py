@@ -10,7 +10,9 @@ from . import consent
 from .common import session_json, user_json
 from .config import PASSWORD_MIN
 from .db import get_db
-from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User
+from .models import (ClassSession, Classroom, ConsentForm, EmailCode, Enrollment, FlashcardProgress, Notification,
+                     TeacherVoice, User, UserPref)
+from .notify import audit
 from .security import hash_password, require_role, verify_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_role("admin"))])
@@ -58,13 +60,27 @@ def stats(db: Session = Depends(get_db)):
                                            .where(User.role == "teacher", User.is_active.is_(False))) or 0}
 
 
+@router.post("/users/{uid}/verify")
+def mark_verified(uid: int, me: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    """For when a person cannot receive the email code: the administrator vouches for the address."""
+    from .models import EmailCode
+    for r in db.scalars(select(EmailCode).where(EmailCode.user_id == uid, EmailCode.purpose == "verify")):
+        db.delete(r)
+    u = db.get(User, uid)
+    audit(db, me, "email_marked_verified", u.email if u else str(uid))
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/users")
 def users(db: Session = Depends(get_db)):
+    from .models import EmailCode
+    unverified = {i for (i,) in db.execute(select(EmailCode.user_id).where(EmailCode.purpose == "verify"))}
     taught = dict(db.execute(select(ClassSession.teacher_id, func.count()).group_by(ClassSession.teacher_id)).all())
     joined = dict(db.execute(select(Enrollment.student_id, func.count()).group_by(Enrollment.student_id)).all())
     voiced = {i for (i,) in db.execute(select(TeacherVoice.user_id))}
     return [{**user_json(u), "sessions": taught.get(u.id, 0), "classes": joined.get(u.id, 0),
-             "voice_enrolled": u.id in voiced} for u in db.scalars(select(User).order_by(User.role, User.name))]
+             "voice_enrolled": u.id in voiced, "email_verified": u.id not in unverified} for u in db.scalars(select(User).order_by(User.role, User.name))]
 
 
 @router.post("/users")
@@ -80,6 +96,7 @@ def create_user(body: NewUser, me: User = Depends(require_role("admin")), db: Se
         raise HTTPException(409, "That email is already used")
     u = User(name=body.name.strip()[:120], email=email, role=body.role, password_hash=hash_password(body.password))
     db.add(u)
+    audit(db, me, "user_created", f"{email} as {body.role}")
     db.commit()
     return user_json(u)
 
@@ -98,10 +115,17 @@ def edit_user(uid: int, body: EditUser, me: User = Depends(require_role("admin")
     if body.role:
         if body.role not in ROLES:
             raise HTTPException(400, "Bad role")
+        if body.role != u.role:
+            audit(db, me, "role_changed", f"{u.email}: {u.role} -> {body.role}")
         u.role = body.role
     if body.is_active is not None:
+        if body.is_active != u.is_active:
+            audit(db, me, "account_enabled" if body.is_active else "account_disabled", u.email)
+            if body.is_active and u.role == "teacher":
+                pass
         u.is_active = body.is_active
     if body.password:
+        audit(db, me, "password_reset_by_admin", u.email)
         if len(body.password) < PASSWORD_MIN:
             raise HTTPException(400, "Password must be 6+ characters")
         u.password_hash = hash_password(body.password)
@@ -116,11 +140,19 @@ def delete_user(uid: int, me: User = Depends(require_role("admin")), db: Session
         raise HTTPException(404, "User not found")
     if u.id == me.id:
         raise HTTPException(400, "You cannot delete your own account")
-    if db.scalar(select(Classroom.id).where(Classroom.teacher_id == u.id)) or \
-            db.scalar(select(ClassSession.id).where(ClassSession.teacher_id == u.id)):
-        raise HTTPException(409, "This teacher owns classes or recordings. Disable the account instead.")
-    for e in db.scalars(select(Enrollment).where(Enrollment.student_id == u.id)):
-        db.delete(e)
+    if db.scalar(select(ClassSession.id).where(ClassSession.teacher_id == u.id)):
+        raise HTTPException(409, "This teacher has recordings. Delete those under Raw Audio first, or disable the account instead.")
+    for c in db.scalars(select(Classroom).where(Classroom.teacher_id == u.id)):  # classes with no recordings go with the teacher
+        for e in db.scalars(select(Enrollment).where(Enrollment.classroom_id == c.id)):
+            db.delete(e)
+        db.delete(c)
+    if db.scalar(select(ConsentForm.id).where(ConsentForm.uploader_id == u.id)):
+        raise HTTPException(409, "This account uploaded consent forms that must be kept. Disable the account instead.")
+    for model, col in ((Enrollment, Enrollment.student_id), (FlashcardProgress, FlashcardProgress.student_id), (Notification, Notification.user_id),
+                       (UserPref, UserPref.user_id), (EmailCode, EmailCode.user_id), (TeacherVoice, TeacherVoice.user_id)):
+        for row in db.scalars(select(model).where(col == u.id)):
+            db.delete(row)
+    audit(db, me, "user_deleted", u.email)
     db.delete(u)
     db.commit()
     return {"deleted": uid}

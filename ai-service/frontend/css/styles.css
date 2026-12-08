@@ -174,3 +174,6 @@
   .toast { display:flex; align-items:center; gap:12px; background:#fff; border:3px solid var(--ink); box-shadow:4px 4px 0 var(--ink); padding:10px 14px; max-width:380px; font:600 14px var(--head); border-left:10px solid var(--navy); }
   .toast.err { border-left-color:var(--coral); } .toast.ok { border-left-color:var(--ok); } .toast button { box-shadow:none; border:0; padding:0 4px; background:none; margin-left:auto; }
   .pophead .mut { color:#555 !important; }
+
+.prog{margin:12px 0}.prog .bar{height:16px;border:3px solid var(--ink);background:#fff;margin:8px 0}.prog .bar i{display:block;height:100%;background:var(--sky);transition:width .6s}
+.bell .dot{width:auto;height:auto;min-width:16px;line-height:12px;font-size:10px;font-weight:700;text-align:center;padding:0 3px;border-radius:9px;color:#fff;top:0;right:0}
