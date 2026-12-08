@@ -52,3 +52,7 @@ STUDENT_TRANSCRIPT = os.environ.get("BOSES_STUDENT_TRANSCRIPT", "1") == "1"
 STUDENT_SIGNUP = os.environ.get("BOSES_STUDENT_SIGNUP", "open")
 TEACHER_SIGNUP = os.environ.get("BOSES_TEACHER_SIGNUP", "approval")
 PASSWORD_MIN = 6
+
+CONSENT_DIR = STORAGE_DIR / "consents"
+CONSENT_DIR.mkdir(parents=True, exist_ok=True)
+MAX_CONSENT_MB = 10

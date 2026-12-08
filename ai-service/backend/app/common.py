@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import ClassSession, Classroom, Enrollment, User, WordFix
+from .models import ClassSession, Classroom, Enrollment, FlashcardDeck, User, WordFix
 from .config import STUDENT_TRANSCRIPT
 from .spelling import apply_fixes
 
@@ -52,11 +52,19 @@ def fix_json(f):
             "status": f.status, "replacement": f.replacement}
 
 
+def deck_status(db: Session, sid: int) -> str:
+    st = db.scalar(select(FlashcardDeck.status).where(FlashcardDeck.session_id == sid))
+    return st or "draft"
+
+
 def session_json(db: Session, s: ClassSession, viewer: User, detail: bool = False):
     c = db.get(Classroom, s.classroom_id)
     d = {"id": s.id, "title": s.title, "classroom_id": s.classroom_id,
          "class_name": c.name if c else "-", "status": s.status, "error": s.error,
-         "duration_sec": s.duration_sec, "created_at": s.created_at.isoformat() + "Z"}
+         "duration_sec": s.duration_sec, "created_at": s.created_at.isoformat() + "Z",
+         "flashcard_count": len(s.flashcards), "deck_status": deck_status(db, s.id)}
+    if viewer.role == "student" and d["deck_status"] != "published":
+        d["flashcard_count"] = 0
     if viewer.role != "student":
         d["hidden"] = s.hidden_by_teacher
         d["has_audio"] = bool(s.raw_path and Path(s.raw_path).exists())
@@ -66,7 +74,7 @@ def session_json(db: Session, s: ClassSession, viewer: User, detail: bool = Fals
     if detail:
         fixes = db.scalars(select(WordFix).where(WordFix.session_id == s.id).order_by(WordFix.id)).all()
         d["segments"] = [{"start": x.start_time, "end": x.end_time, "speaker": x.speaker_role,
-                          "text": apply_fixes(x.text, fixes)} for x in s.segments]
+                          "text": apply_fixes(x.text, fixes), "langs": x.language_tags} for x in s.segments]
         if viewer.role == "student" and not STUDENT_TRANSCRIPT:
             d["segments"], d["transcript_hidden"] = [], True
         d["corrections"] = sum(1 for f in fixes if f.status == "accepted")
@@ -76,7 +84,9 @@ def session_json(db: Session, s: ClassSession, viewer: User, detail: bool = Fals
                            "placeholder": x.is_placeholder} for x in s.summaries]
         d["keywords"] = [{"keyword": x.keyword, "score": x.score, "placeholder": x.is_placeholder}
                          for x in sorted(s.keywords, key=lambda k: k.score)]
-        d["flashcards"] = [{"question": x.question, "answer": x.answer} for x in s.flashcards]
+        d["flashcards"] = [{"id": x.id, "question": x.question, "answer": x.answer} for x in s.flashcards]
+        if viewer.role == "student" and d["deck_status"] != "published":
+            d["flashcards"] = []
     return d
 
 

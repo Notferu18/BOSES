@@ -33,15 +33,11 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error((data && data.detail) || ("Error " + r.status));
   return data;
 }
-async function act(fn) { try { await fn(); } catch (e) { alert(e.message); } }
+async function act(fn) { try { await fn(); } catch (e) { toast(e.message, "err"); } }
 
 function logout() {
   token = null; user = null; sessionStorage.removeItem("boses_token");
-  clearInterval(pollTimer); showLogin();
-}
-function topbar(label) {
-  return h("header", { class: "top" }, h("b", {}, "BOSES"), h("span", { class: "role-pill " + label.toLowerCase() }, label),
-    h("span", { class: "grow" }), h("span", { class: "mut" }, user.name), h("button", { onclick: logout }, "Log out"));
+  clearInterval(pollTimer); document.onclick = null; document.body.classList.remove("compact"); showLogin();
 }
 
 /* ---------- login ---------- */
@@ -59,7 +55,7 @@ function showLogin() {
   };
   pw.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); });
   root.append(h("div", { style: "max-width:400px;margin:70px auto;padding:0 16px" },
-    h("div", { style: "font:30px var(--disp);background:var(--sky);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);display:inline-block;padding:4px 18px;transform:rotate(-3deg);margin:0 0 22px 8px" }, "BOSES"),
+    h("div", { class: "row", style: "justify-content:space-between;margin:0 0 22px 8px" }, h("div", { style: "font:30px var(--disp);background:var(--sky);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);display:inline-block;padding:4px 18px;transform:rotate(-3deg)" }, "BOSES"), langSwitch()),
     h("div", { class: "card" }, h("h2", {}, "Log in"), email, pw, h("button", { class: "primary", onclick: go }, "Log in"), msg,
       h("p", { class: "mut", style: "margin:14px 0 0" }, "New here? ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showSignup(); } }, "Create an account"))),
     h("p", { class: "mut", style: "margin-top:18px" }, "Classroom speech transcription for Bisaya, Tagalog and English lessons.")));
@@ -91,7 +87,7 @@ async function showSignup() {
     } catch (e) { msg.textContent = e.message; }
   };
   root.append(h("div", { style: "max-width:430px;margin:50px auto;padding:0 16px" },
-    h("div", { style: "font:30px var(--disp);background:var(--sky);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);display:inline-block;padding:4px 18px;transform:rotate(-3deg);margin:0 0 22px 8px" }, "BOSES"),
+    h("div", { class: "row", style: "justify-content:space-between;margin:0 0 22px 8px" }, h("div", { style: "font:30px var(--disp);background:var(--sky);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);display:inline-block;padding:4px 18px;transform:rotate(-3deg)" }, "BOSES"), langSwitch()),
     h("div", { class: "card" }, h("h2", {}, "Create an account"),
       h("label", { class: "mut" }, "I am a"), role, name, email, pw, pw2, note,
       h("label", { style: "display:flex;align-items:flex-start;font-size:14px;margin:6px 0 12px" }, agree,
@@ -99,19 +95,421 @@ async function showSignup() {
       h("button", { class: "primary", onclick: go }, "Create account"), msg, ok,
       h("p", { class: "mut", style: "margin:14px 0 0" }, "Already have an account? ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showLogin(); } }, "Log in")))));
 }
+/* ======================= APP SHELL (header + sidebar, all roles) ======================= */
+let cfg = { student_transcript: true, password_min: 6 };
+let current = "dash", navList = [];
+const PREF = "boses_prefs";
+function prefs() { try { return Object.assign({ done: true, fail: true, compact: false }, JSON.parse(localStorage.getItem(PREF) || "{}")); } catch (_) { return { done: true, fail: true, compact: false }; } }
+function setPref(k, v) { const p = prefs(); p[k] = v; try { localStorage.setItem(PREF, JSON.stringify(p)); } catch (_) {} document.body.classList.toggle("compact", !!prefs().compact); }
+function greet() { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"; }
+function ago(iso) { const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000)); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; }
+function initials(n) { return n.split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("") || "?"; }
+function stat(value, label, sub, color) { return h("div", { class: "stat" }, h("b", { style: color ? "color:" + color : "" }, value), h("span", { class: "lbl" }, label), sub ? h("span", { class: "sub" }, sub) : null); }
+function th2(...cols) { return h("tr", {}, cols.map(c => h("th", {}, c))); }
+function empty(msg) { return h("div", { class: "mut", style: "padding:6px 0" }, msg); }
+
+function navFor(role) {
+  const tail = [["settings", "Settings", "⚙", settingsPage], ["privacy", "Data & Privacy", "🔒", privacyPage]];
+  if (role === "teacher") return [["dash", "Dashboard", "⊞", teacherDash], ["sessions", "Sessions", "◉", teacherSessions],
+    ["transcripts", "Transcripts", "≡", () => sessionList("transcript")], ["summaries", "Summaries", "◈", () => sessionList("summary")],
+    ["flashcards", "Flashcards", "⬡", flashcardsTeacher], ["logs", "Student Logs", "▦", studentLogs], ...tail];
+  if (role === "student") return [["dash", "Dashboard", "⊞", studentDash], ["sessions", "My Sessions", "▦", studentSessions],
+    ...(cfg.student_transcript ? [["transcripts", "Transcripts", "≡", () => sessionList("transcript")]] : []),
+    ["summaries", "Summaries", "◈", () => sessionList("summary")], ["flashcards", "Flashcards", "⬡", flashcardsStudent], ...tail];
+  return [["dash", "Admin Dashboard", "⊞", adminDash], ["lang", "Language Analytics", "◍", languagePage], ["audio", "Raw Audio", "▶", adminAudio], ["users", "User Management", "▦", adminUsers], ...tail];
+}
+
+function go(key, hl) {
+  const item = navList.find(n => n[0] === key); if (!item) return;
+  current = hl || key;
+  document.querySelectorAll(".side button").forEach(b => b.classList.toggle("on", b.dataset.k === current));
+  item[3]();
+}
+
+function buildShell() {
+  clear(root);
+  document.body.classList.toggle("compact", !!prefs().compact);
+  navList = navFor(user.role);
+  const side = h("aside", { class: "side" }, navList.map(n => h("button", { "data-k": n[0], onclick: () => go(n[0]) }, h("span", { class: "ic" }, n[2]), h("span", {}, n[1]))),
+    h("div", { class: "ver" }, "BOSES v1", h("br"), "Davao de Oro, PH"));
+  main = h("main", { class: "content" });
+  root.append(h("div", { class: "app" }, headerBar(), h("div", { class: "shellbody" }, side, main)));
+}
+
+function headerBar() {
+  const label = { teacher: "Teacher", student: "Student", admin: "Administrator" }[user.role];
+  const dot = h("span", { class: "dot hidden" });
+  const bell = h("button", { class: "bell", title: "Notifications" }, "🔔", dot);
+  const nbox = h("div", { class: "pop hidden", style: "width:300px" });
+  const avatar = h("button", { class: "avatar" }, initials(user.name));
+  const abox = h("div", { class: "pop hidden", style: "min-width:190px" },
+    h("div", { class: "pophead" }, h("b", { id: "hdrname" }, user.name), h("div", { class: "mut" }, label)),
+    h("button", { class: "popitem", onclick: () => { abox.classList.add("hidden"); go("settings"); } }, "Settings"),
+    h("button", { class: "popitem red", onclick: logout }, "Log out"));
+  const seenKey = "boses_seen_" + user.id;
+  let items = [];
+  async function loadNotes() {
+    const p = prefs(); items = [];
+    try {
+      if (user.role === "admin") {
+        const st = await api("/admin/stats");
+        if (st.inactive_teachers) items.push({ text: st.inactive_teachers + " teacher account(s) waiting for approval", at: "9999", to: "users" });
+        for (const s of (await api("/admin/sessions")).slice(0, 15)) if (s.status === "failed" && p.fail) items.push({ text: "“" + s.title + "” failed to process", at: s.created_at });
+      } else {
+        for (const s of (await api("/sessions")).slice(0, 20)) {
+          if (s.status === "completed" && p.done) items.push({ text: user.role === "student" ? "New lesson available: " + s.title : "“" + s.title + "” is ready: transcript and summary", at: s.created_at });
+          else if (s.status === "failed" && p.fail && user.role === "teacher") items.push({ text: "“" + s.title + "” failed to process", at: s.created_at });
+        }
+      }
+    } catch (_) {}
+    items.sort((a, b) => (a.at < b.at ? 1 : -1)); items = items.slice(0, 6);
+    let seen = ""; try { seen = localStorage.getItem(seenKey) || ""; } catch (_) {}
+    dot.classList.toggle("hidden", !items.some(i => i.at > seen));
+  }
+  function drawNotes() {
+    clear(nbox); nbox.append(h("div", { class: "pophead navy" }, "Notifications"));
+    if (!items.length) nbox.append(h("div", { class: "popitem plain" }, "Nothing new."));
+    for (const i of items) nbox.append(h("div", { class: "popitem plain" + (i.to ? " link" : ""), onclick: i.to ? () => { nbox.classList.add("hidden"); go(i.to); } : null },
+      h("div", {}, i.text), i.at < "9999" ? h("div", { class: "when" }, ago(i.at)) : null));
+  }
+  bell.onclick = async ev => {
+    ev.stopPropagation(); abox.classList.add("hidden");
+    if (nbox.classList.contains("hidden")) { await loadNotes(); drawNotes(); nbox.classList.remove("hidden"); dot.classList.add("hidden");
+      try { localStorage.setItem(seenKey, new Date().toISOString().slice(0, 19)); } catch (_) {} }
+    else nbox.classList.add("hidden");
+  };
+  avatar.onclick = ev => { ev.stopPropagation(); nbox.classList.add("hidden"); abox.classList.toggle("hidden"); };
+  nbox.onclick = abox.onclick = ev => ev.stopPropagation();
+  document.onclick = () => { nbox.classList.add("hidden"); abox.classList.add("hidden"); };
+  loadNotes();
+  return h("header", { class: "top" }, h("b", {}, "BOSES"), h("span", { class: "grow" }),
+    h("div", { class: "rel" }, bell, nbox), h("span", { class: "role-pill " + user.role }, label),
+    h("span", { class: "hname", id: "hdrname2" }, user.name), h("div", { class: "rel" }, avatar, abox));
+}
 
 async function start() {
   if (!user) { try { user = await api("/me"); } catch (_) { return showLogin(); } }
-  clear(root);
-  if (user.role === "admin") adminApp();
-  else {
-    main = h("main", {});
-    root.append(topbar(user.role === "teacher" ? "Teacher" : "Student"), main);
-    user.role === "teacher" ? teacherHome() : studentHome();
-  }
+  try { cfg = Object.assign(cfg, await api("/config")); } catch (_) {}
+  buildShell(); go("dash");
+}
+
+/* ---------- lists of sessions (Transcripts / Summaries / Flashcards pages) ---------- */
+const LIST_INFO = {
+  transcript: ["Transcripts", "Full text of each class, with Teacher and Student labels"],
+  summary: ["Summaries", "Key sentences, keywords and overview of each class"],
+  flashcards: ["Flashcards", "Study cards made from each class"]
+};
+async function sessionList(kind) {
+  const [title, sub] = LIST_INFO[kind];
+  page(hero(title, sub), h("div", { class: "card" }, "Loading..."));
+  try {
+    const ss = (await api("/sessions")).filter(s => user.role === "student" || s.status === "completed" || s.status === "processing" || s.status === "recorded" || s.status === "failed");
+    const box = h("div", { class: "card" });
+    if (!ss.length) box.append(empty(user.role === "student" ? "No lessons are available yet. Join a class on your Dashboard." : "No sessions yet. Record a class on the Sessions page."));
+    else {
+      const t = h("table", {}, th2("Lesson", "Class", "Date", "Length", user.role === "student" ? "" : "Status", ""));
+      for (const s of ss) {
+        const label = kind === "flashcards" ? "Open flashcards" + (s.flashcard_count ? " (" + s.flashcard_count + ")" : "") : kind === "summary" ? "Open summary" : "Open transcript";
+        t.append(h("tr", {}, h("td", {}, h("b", {}, s.title)), h("td", { class: "mut" }, s.class_name), h("td", { class: "mut" }, when(s.created_at)),
+          h("td", {}, s.duration_sec ? fmt(s.duration_sec) : "-"), h("td", {}, user.role === "student" ? "" : badge(s.status)),
+          h("td", {}, h("button", { class: "small blue", onclick: () => showSession(s.id, () => go(current), kind) }, label))));
+      }
+      box.append(t);
+    }
+    page(hero(title, sub), box);
+  } catch (e) { page(hero(title, sub), h("div", { class: "err" }, e.message)); }
 }
 
 /* ======================= TEACHER ======================= */
+async function teacherDash() {
+  page(hero(greet() + ", " + user.name.split(" ")[0], "Loading your classes..."));
+  try {
+    const [cs, ss] = await Promise.all([api("/classes"), api("/sessions")]);
+    const week = ss.filter(s => Date.now() - new Date(s.created_at) < 7 * 864e5).length;
+    const durs = ss.filter(s => s.duration_sec).map(s => s.duration_sec), avgSec = durs.length ? durs.reduce((a, b) => a + b, 0) / durs.length : 0, avg = avgSec >= 60 ? Math.round(avgSec / 60) + " min" : Math.round(avgSec) + " s";
+    const waiting = ss.filter(s => s.status === "recorded" || s.status === "failed").length;
+    const head = h("div", { class: "hero row", style: "justify-content:space-between" }, h("div", {}, h("h1", {}, greet() + ", " + user.name.split(" ")[0]),
+      h("p", {}, cs.length ? cs.map(c => c.name).join(" · ") : "Create your first class to begin")),
+      h("button", { class: "coral", onclick: () => go("sessions") }, "● Start New Recording Session"));
+    const codes = cs.map(c => h("div", { class: "card" }, h("h2", {}, "Class Code"), h("div", { class: "mut", style: "text-transform:uppercase;font-family:var(--mono);font-size:11px" }, c.name + (c.subject ? " — " + c.subject : "")),
+      h("div", { class: "row", style: "margin:12px 0" }, h("span", { class: "code big" + (c.is_open ? "" : " off") }, c.code),
+        h("button", { onclick: ev => { navigator.clipboard && navigator.clipboard.writeText(c.code); ev.target.textContent = "Copied ✓"; } }, "Copy code")),
+      h("div", { class: "mut" }, c.is_open ? "Share this code with students to let them join your class. " : "Joining is closed for this class. ", c.student_count + " student(s) joined.")));
+    const recent = h("div", {}, h("h2", {}, "Recent Sessions"));
+    if (!ss.length) recent.append(h("div", { class: "card" }, empty("No recordings yet.")));
+    ss.slice(0, 5).forEach(s => recent.append(h("div", { class: "card row sesrow" }, h("span", { class: "mut" }, "#" + String(s.id).padStart(3, "0")),
+      h("div", { class: "grow" }, h("b", {}, s.title), h("div", { class: "mut" }, s.class_name + " · " + when(s.created_at) + (s.duration_sec ? " · " + fmt(s.duration_sec) : ""))),
+      badge(s.status), h("button", { class: "small blue", onclick: () => showSession(s.id, () => go("dash")) }, "View →"))));
+    page(head, h("div", { class: "stats" }, stat(week, "Sessions This Week", "last 7 days"), stat(avg, "Avg. Session Length", "across all sessions"), stat(waiting, "Waiting To Process", "need your attention")),
+      ...codes, recent);
+  } catch (e) { page(h("div", { class: "err" }, e.message)); }
+}
+
+async function teacherSessions() {
+  const name = h("input", { type: "text", placeholder: "Class name, e.g. Database Management - 11 STEM A" });
+  const subj = h("input", { type: "text", placeholder: "Subject (optional)" });
+  const recBox = h("div", {}), list = h("div", { class: "grid" }, "Loading..."), tbl = h("div", { class: "card" }, "Loading...");
+  const create = () => act(async () => { await api("/classes", { method: "POST", json: { name: name.value, subject: subj.value } }); teacherSessions(); });
+  page(hero("Sessions", "Record a class, then open it to process and review"), recBox,
+    h("div", { class: "card" }, h("h2", {}, "Create a class"), h("div", { class: "row" }, h("div", { class: "grow" }, name), h("div", { class: "grow" }, subj)),
+      h("button", { class: "primary", onclick: create }, "Create class and get join code")),
+    h("div", {}, h("h2", {}, "Your classes"), list), h("div", {}, h("h2", {}, "All sessions"), tbl));
+  try {
+    const [cs, ss] = await Promise.all([api("/classes"), api("/sessions")]);
+    clear(list); if (!cs.length) list.append(h("div", { class: "mut" }, "No classes yet. Create your first class above."));
+    for (const c of cs) list.append(h("div", { class: "card class-card", onclick: () => teacherClass(c.id) }, h("h3", {}, c.name), h("div", { class: "mut" }, c.subject || "No subject"),
+      h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "code" + (c.is_open ? "" : " off"), style: "font-size:16px;letter-spacing:3px" }, c.code), h("span", { class: "mut" }, c.student_count + " students, " + c.session_count + " sessions"))));
+    if (cs.length) {
+      const sel = h("select", { style: "width:auto;margin:0" }, cs.map(c => h("option", { value: c.id }, c.name)));
+      const holder = h("div", {});
+      const draw = () => { clear(holder); holder.append(recorderCard(+sel.value, id => showSession(id, () => go("sessions")))); };
+      sel.onchange = draw; recBox.append(h("div", { class: "row" }, h("b", {}, "Record for class:"), sel), holder); draw();
+    } else recBox.append(h("div", { class: "card" }, h("h2", {}, "Record a class"), empty("Create a class first, then you can record here.")));
+    clear(tbl);
+    if (!ss.length) tbl.append(empty("No recordings yet."));
+    else { const t = h("table", {}, th2("Title", "Class", "Date", "Length", "Status"));
+      for (const s of ss) t.append(h("tr", { class: "click", onclick: () => showSession(s.id, () => go("sessions")) }, h("td", {}, s.title), h("td", { class: "mut" }, s.class_name), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, s.duration_sec ? fmt(s.duration_sec) : "-"), h("td", {}, badge(s.status))));
+      tbl.append(t); }
+  } catch (e) { clear(list); list.append(h("div", { class: "err" }, e.message)); }
+}
+
+async function teacherClass(cid) {
+  let c;
+  try { c = await api("/classes/" + cid); } catch (e) { toast(e.message, "err"); return go("sessions"); }
+  current = "sessions"; document.querySelectorAll(".side button").forEach(b => b.classList.toggle("on", b.dataset.k === "sessions"));
+  const back = () => teacherClass(cid);
+  const codeBox = h("span", { class: "code" + (c.is_open ? "" : " off") }, c.code);
+  const info = h("div", { class: "card" },
+    h("div", { class: "row" }, h("button", { onclick: () => go("sessions") }, "< All classes")),
+    h("h2", { style: "margin-top:12px" }, c.name), h("div", { class: "mut" }, c.subject || ""),
+    h("p", { class: "mut", style: "margin:12px 0 6px" }, "Students enter this code to join your class:"),
+    h("div", { class: "row" }, codeBox,
+      h("button", { class: "small", onclick: () => navigator.clipboard && navigator.clipboard.writeText(c.code) }, "Copy"),
+      h("button", { class: "small", onclick: () => act(async () => { await api("/classes/" + cid, { method: "PATCH", json: { is_open: !c.is_open } }); back(); }) }, c.is_open ? "Close joining" : "Open joining"),
+      h("button", { class: "small", onclick: async () => { if (await ask("Make a new code? The old code will stop working.")) act(async () => { await api("/classes/" + cid, { method: "PATCH", json: { regenerate_code: true } }); back(); }); } }, "New code")));
+  const sess = h("div", { class: "card" }, h("h2", {}, "Sessions"));
+  if (!c.sessions.length) sess.append(h("div", { class: "mut" }, "No recordings yet."));
+  else { const t = h("table", {}, th2("Title", "Date", "Length", "Status"));
+    for (const s of c.sessions) t.append(h("tr", { class: "click", onclick: () => showSession(s.id, back) }, h("td", {}, s.title), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, s.duration_sec ? fmt(s.duration_sec) : "-"), h("td", {}, badge(s.status))));
+    sess.append(t); }
+  const stu = h("div", { class: "card" }, h("h2", {}, "Students (" + c.students.length + ")"));
+  if (!c.students.length) stu.append(h("div", { class: "mut" }, "Nobody has joined yet. Share the code above."));
+  for (const s of c.students) stu.append(h("div", { class: "row", style: "padding:4px 0" }, h("span", { class: "grow" }, s.name, " ", h("span", { class: "mut" }, s.email)),
+    h("button", { class: "small danger", onclick: async () => { if (await ask("Remove " + s.name + " from this class?")) act(async () => { await api("/classes/" + cid + "/students/" + s.id, { method: "DELETE" }); back(); }); } }, "Remove")));
+  page(info, recorderCard(cid, id => showSession(id, back)), sess, stu);
+}
+
+async function studentLogs() {
+  page(hero("Student Logs", "Who joined your classes and when"), h("div", { class: "card" }, "Loading..."));
+  try {
+    const cs = await api("/classes"), rows = [];
+    for (const c of cs) { const d = await api("/classes/" + c.id); for (const s of d.students) rows.push({ c, s }); }
+    const box = h("div", { class: "card" });
+    if (!cs.length) box.append(empty("No classes yet."));
+    else if (!rows.length) box.append(empty("Nobody has joined yet. Share your class code from the Dashboard."));
+    else { const t = h("table", {}, th2("Student", "Email", "Class", "Joined", ""));
+      for (const { c, s } of rows) t.append(h("tr", {}, h("td", {}, h("b", {}, s.name)), h("td", { class: "mut" }, s.email), h("td", {}, c.name), h("td", { class: "mut" }, when(s.joined_at)),
+        h("td", {}, h("button", { class: "small danger", onclick: async () => { if (await ask("Remove " + s.name + " from " + c.name + "?")) act(async () => { await api("/classes/" + c.id + "/students/" + s.id, { method: "DELETE" }); studentLogs(); }); } }, "Remove"))));
+      box.append(t); }
+    page(hero("Student Logs", rows.length + " student(s) across " + cs.length + " class(es)"), box);
+  } catch (e) { page(h("div", { class: "err" }, e.message)); }
+}
+
+/* ======================= STUDENT ======================= */
+async function studentDash() {
+  const code = h("input", { type: "text", placeholder: "Class code, e.g. 7K3M9P", maxlength: "12", style: "text-transform:uppercase;letter-spacing:3px;font-weight:600" });
+  const msg = h("div", { class: "mut" });
+  const join = async () => { msg.className = "mut"; msg.textContent = "";
+    try { const c = await api("/classes/join", { method: "POST", json: { code: code.value } }); msg.className = "ok"; msg.textContent = "Joined " + c.name; studentDash(); }
+    catch (e) { msg.className = "err"; msg.textContent = e.message; } };
+  code.addEventListener("keydown", ev => { if (ev.key === "Enter") join(); });
+  page(hero(greet() + ", " + user.name.split(" ")[0], "Loading..."));
+  try {
+    const [cs, ss] = await Promise.all([api("/classes"), api("/sessions")]);
+    const week = ss.filter(s => Date.now() - new Date(s.created_at) < 7 * 864e5).length;
+    const head = h("div", { class: "hero row", style: "justify-content:space-between" }, h("div", {}, h("h1", {}, greet() + ", " + user.name.split(" ")[0]),
+      h("p", {}, cs.length ? cs.map(c => c.name + " · " + c.teacher_name).join(" | ") : "Join a class with the code from your teacher")),
+      h("button", { class: "blue", onclick: () => go("sessions") }, "All Sessions →"));
+    const recent = h("div", {}, h("h2", {}, "Recent Sessions"));
+    if (!ss.length) recent.append(h("div", { class: "card" }, empty("No lessons yet. They appear here once your teacher shares them.")));
+    ss.slice(0, 5).forEach((s, i) => recent.append(h("div", { class: "card" }, h("div", { class: "row" }, h("b", {}, s.title), i === 0 && Date.now() - new Date(s.created_at) < 7 * 864e5 ? h("span", { class: "badge s-completed" }, "NEW") : null),
+      h("div", { class: "mut", style: "margin:2px 0 8px" }, s.class_name + " · " + when(s.created_at)),
+      h("div", { class: "row" }, cfg.student_transcript ? h("button", { class: "small blue", onclick: () => showSession(s.id, () => go("dash"), "transcript") }, "Transcript →") : null,
+        h("button", { class: "small blue", onclick: () => showSession(s.id, () => go("dash"), "summary") }, "Summary →"),
+        h("button", { class: "small blue", disabled: !s.flashcard_count, onclick: () => showSession(s.id, () => go("dash"), "flashcards") }, "Flashcards →")))));
+    page(head, h("div", { class: "stats" }, stat(ss.length, "Sessions Available", "this semester"), stat(cs.length, "Classes Joined", ""), stat(week, "New This Week", "last 7 days", "var(--coral)")),
+      h("div", { class: "card" }, h("h2", {}, "Join a class"), h("div", { class: "row" }, h("div", { class: "grow" }, code), h("button", { class: "primary", onclick: join, style: "margin-bottom:10px" }, "Join")), msg), recent);
+  } catch (e) { page(h("div", { class: "err" }, e.message)); }
+}
+
+async function studentSessions() {
+  page(hero("My Sessions", "Your classes and the lessons your teachers shared"), h("div", { class: "card" }, "Loading..."));
+  try {
+    const cs = await api("/classes"), ss = await api("/sessions");
+    const out = [hero("My Sessions", "Your classes and the lessons your teachers shared")];
+    if (!cs.length) out.push(h("div", { class: "card" }, empty("You have not joined a class yet. Enter a code on your Dashboard.")));
+    for (const c of cs) {
+      const mine = ss.filter(s => s.classroom_id === c.id);
+      const box = h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { style: "margin:0" }, c.name), h("span", { class: "grow" }),
+        h("button", { class: "small danger", onclick: async () => { if (await ask("Leave " + c.name + "?")) act(async () => { await api("/classes/" + c.id + "/leave", { method: "POST" }); studentSessions(); }); } }, "Leave class")),
+        h("div", { class: "mut", style: "margin-bottom:8px" }, (c.subject || "") + " Teacher: " + c.teacher_name));
+      if (!mine.length) box.append(empty("No lessons are available yet."));
+      else { const t = h("table", {}, th2("Lesson", "Date", "Length"));
+        for (const s of mine) t.append(h("tr", { class: "click", onclick: () => showSession(s.id, studentSessions) }, h("td", {}, s.title), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, fmt(s.duration_sec))));
+        box.append(t); }
+      out.push(box);
+    }
+    page(...out);
+  } catch (e) { page(h("div", { class: "err" }, e.message)); }
+}
+
+/* ======================= SETTINGS (all roles) ======================= */
+function section(title, ...body) { return h("div", { class: "sect" }, h("div", { class: "secthead" }, title), ...body); }
+function toggle(label, key) {
+  const b = h("button", { class: "tog" + (prefs()[key] ? " on" : ""), onclick: () => { setPref(key, !prefs()[key]); b.classList.toggle("on", prefs()[key]); } }, h("span", {}));
+  return h("div", { class: "togrow" }, h("span", {}, label), b);
+}
+function settingsPage() {
+  const label = { teacher: "Teacher", student: "Student", admin: "Administrator" }[user.role];
+  const name = h("input", { type: "text", value: user.name }), email = h("input", { type: "email", value: user.email, disabled: true });
+  const saved = h("span", { class: "ok" }), pwmsg = h("span", {});
+  const cur = h("input", { type: "password", placeholder: "Current password", autocomplete: "current-password" });
+  const nw = h("input", { type: "password", placeholder: "New password (" + cfg.password_min + "+ characters)", autocomplete: "new-password" });
+  const save = () => act(async () => { user = await api("/me", { method: "PATCH", json: { name: name.value } }); saved.textContent = "Saved ✓";
+    document.querySelectorAll("#hdrname,#hdrname2").forEach(e => e.textContent = user.name); setTimeout(() => saved.textContent = "", 2000); });
+  const chpw = async () => { pwmsg.className = ""; pwmsg.textContent = "";
+    try { await api("/me/password", { method: "POST", json: { current: cur.value, new: nw.value } }); cur.value = nw.value = ""; pwmsg.className = "ok"; pwmsg.textContent = "Password changed ✓"; }
+    catch (e) { pwmsg.className = "err"; pwmsg.textContent = e.message; } };
+  const dens = h("div", { class: "row" }, [["Comfortable", false], ["Compact", true]].map(([l, v]) => { const b = h("button", { class: "seg2" + (!!prefs().compact === v ? " on" : ""), onclick: () => { setPref("compact", v); dens.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); } }, l); return b; }));
+  const parts = [hero("Settings", label + " account"),
+    section("Account", h("label", { class: "lab" }, "Full name"), name, h("label", { class: "lab" }, "Email address"), email,
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Save changes"), saved)),
+    section("Change password", cur, nw, h("div", { class: "row" }, h("button", { class: "primary", onclick: chpw }, "Change password"), pwmsg)),
+    section("Notifications", toggle("Session finished processing" + (user.role === "student" ? " (new lesson shared)" : ""), "done"), user.role === "student" ? null : toggle("Session failed to process", "fail")),
+    section("Language", h("label", { class: "lab" }, "Interface language"), langSwitch()),
+    section("Display", h("label", { class: "lab" }, "Display density"), dens)];
+  if (user.role === "teacher") parts.push(section("Voice profile", voiceCard()));
+  parts.push(section("Session", h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, "Sign out of your account"), h("div", { class: "mut" }, "You will need to log in again to use BOSES.")),
+    h("button", { onclick: logout }, "→ Log out"))));
+  page(...parts);
+}
+
+/* ======================= DATA & PRIVACY (all roles) ======================= */
+function term(t, def) { return h("span", { class: "term", "data-def": def }, t); }
+function clause(n, title, ...body) { return h("div", { class: "clause" }, h("div", { class: "clhead" }, h("span", {}, String(n).padStart(2, "0") + "."), h("b", {}, title)), h("p", {}, ...body)); }
+const PRIV = {
+  en: { title: "BOSES Data & Privacy Notice", sub: "In line with Republic Act No. 10173 — Data Privacy Act of 2012",
+    intro: ["This notice explains how BOSES handles classroom speech data. Hover over the ", { t: "dotted terms", d: "Words with a dotted underline have a plain-language meaning. Hover or tap to read it." }, " for plain-language definitions."],
+    clauses: st => [
+      ["What we record", ["BOSES records ", { t: "classroom audio", d: "Sound captured by the microphone of the teacher's device while a recording is running, or an audio file the teacher uploads." }, " only when a teacher starts a recording or uploads a file. The microphone is used only while recording and is released when it stops. While recording, BOSES may show a noise alert; it only warns and never changes the audio."]],
+      ["How long we keep it", ["The ", { t: "raw audio", d: "The original recording, before any transcription." }, " is stored on the BOSES server. When a teacher deletes a session it is only hidden from the teacher and students; the audio and transcript stay on the server until an administrator deletes them permanently. Transcripts, summaries, keywords and flashcards are kept until they are deleted. Ask the school's Data Protection Officer for the retention period the school applies."]],
+      ["Who can access what", ["Access follows ", { t: "role-based access", d: "Each account (teacher, student, administrator) only sees what its role needs." }, ". Teachers see their own classes, transcripts, summaries and flashcards. Students see the lessons their teacher has shared for the classes they joined, which include summaries, keywords and published flashcards" + (st ? " and the transcript" : ". The full transcript is for teachers only") + ". Only administrators can download raw audio."]],
+      ["Speaker labels and voice profile", ["To mark who is speaking, a teacher may record a short voice sample. BOSES keeps only a ", { t: "voice profile", d: "A list of numbers that describes how a voice sounds. It is not a recording and cannot be played back." }, " and deletes the sample right away. The profile is used only to label that teacher's own sessions and can be removed at any time in Settings."]],
+      ["Spelling corrections", ["BOSES suggests spellings for Bisaya words it does not recognise. Nothing changes unless the teacher accepts a suggestion. The original transcript text is kept, and corrections are applied only when the transcript is shown."]],
+      ["Consent and withdrawal", ["Recording requires prior written consent from the school, the teacher and, for students under 18, a parent or guardian. Signed forms can be uploaded below. Anyone may withdraw consent by telling the school's Data Protection Officer in writing, and their data will be handled under ", { t: "the right to erasure", d: "Under RA 10173 a person can ask for their personal data to be erased when it is no longer needed or when consent is withdrawn." }, "."]],
+      ["Contact for data requests", ["Send access, correction or deletion requests to the school's ", { t: "Data Protection Officer", d: "The person at the school responsible for following RA 10173." }, ". For unresolved complaints, contact the National Privacy Commission at complaints@privacy.gov.ph."]]] },
+  fil: { title: "Abiso sa Data at Privacy ng BOSES", sub: "Alinsunod sa Republic Act No. 10173 — Data Privacy Act of 2012",
+    intro: ["Ipinapaliwanag ng abisong ito kung paano pinangangasiwaan ng BOSES ang datos ng pagsasalita sa silid-aralan. Ilagay ang cursor sa mga ", { t: "salitang may tuldok", d: "Ang mga salitang may tuldok sa ilalim ay may simpleng kahulugan. Ilagay ang cursor o pindutin para mabasa." }, " para sa simpleng kahulugan."],
+    clauses: st => [
+      ["Ano ang nire-record namin", ["Nire-record ng BOSES ang ", { t: "audio ng klase", d: "Tunog na nakuha ng mikropono ng device ng guro habang may recording, o audio file na ina-upload ng guro." }, " lamang kapag nagsimula ng recording o nag-upload ng file ang guro. Ginagamit lamang ang mikropono habang nagre-record at ibinibitaw ito kapag tumigil. Habang nagre-record, maaaring magpakita ang BOSES ng babala sa ingay; nagbababala lamang ito at hindi nito binabago ang audio."]],
+      ["Gaano katagal itong iniimbak", ["Ang ", { t: "raw audio", d: "Ang orihinal na recording bago ang anumang transcription." }, " ay nakaimbak sa server ng BOSES. Kapag binura ng guro ang isang session, itinatago lamang ito sa guro at mga mag-aaral; nananatili sa server ang audio at transcript hanggang permanenteng burahin ng isang administrator. Iniingatan ang mga transcript, buod, keyword at flashcard hanggang mabura. Itanong sa Data Protection Officer ng paaralan ang panahon ng pag-iimbak na ipinatutupad ng paaralan."]],
+      ["Sino ang may access sa ano", ["Ang access ay batay sa ", { t: "tungkulin (role)", d: "Ang bawat account (guro, mag-aaral, administrator) ay nakakakita lamang ng kailangan ng tungkulin nito." }, ". Nakikita ng mga guro ang kanilang mga klase, transcript, buod at flashcard. Nakikita ng mga mag-aaral ang mga araling ibinahagi ng kanilang guro sa mga klaseng sinalihan nila, kasama ang mga buod, keyword at nailathalang flashcard" + (st ? " at ang transcript" : ". Ang buong transcript ay para sa mga guro lamang") + ". Mga administrator lamang ang makakapag-download ng raw audio."]],
+      ["Mga label ng nagsasalita at voice profile", ["Upang malaman kung sino ang nagsasalita, maaaring mag-record ang guro ng maikling voice sample. Ang iniingatan lamang ng BOSES ay ang ", { t: "voice profile", d: "Listahan ng mga numerong naglalarawan kung paano tumutunog ang isang boses. Hindi ito recording at hindi maaaring pakinggan." }, " at agad na binubura ang sample. Ginagamit lamang ang profile para lagyan ng label ang sariling mga session ng gurong iyon at maaaring alisin anumang oras sa Settings."]],
+      ["Mga pagwawasto ng baybay", ["Nagmumungkahi ang BOSES ng baybay para sa mga salitang Bisaya na hindi nito nakikilala. Walang nagbabago maliban kung tanggapin ng guro ang mungkahi. Iniingatan ang orihinal na teksto ng transcript, at ipinapakita lamang ang mga pagwawasto kapag ipinakita ang transcript."]],
+      ["Pahintulot at pag-withdraw", ["Kailangan ng recording ang paunang nakasulat na pahintulot mula sa paaralan, sa guro at, para sa mga mag-aaral na wala pang 18, sa magulang o tagapag-alaga. Maaaring i-upload sa ibaba ang mga nilagdaang form. Maaaring bawiin ng sinuman ang pahintulot sa pamamagitan ng nakasulat na abiso sa Data Protection Officer ng paaralan, at hahawakan ang kanilang datos alinsunod sa ", { t: "karapatan sa pagbura", d: "Sa ilalim ng RA 10173, maaaring hilingin ng isang tao na burahin ang kanyang personal na datos kapag hindi na ito kailangan o kapag binawi ang pahintulot." }, "."]],
+      ["Kontak para sa mga kahilingan sa datos", ["Ipadala ang mga kahilingan sa access, pagtatama o pagbura sa ", { t: "Data Protection Officer", d: "Ang taong responsable sa paaralan sa pagsunod sa RA 10173." }, " ng paaralan. Para sa mga hindi nalutas na reklamo, makipag-ugnayan sa National Privacy Commission sa complaints@privacy.gov.ph."]]] }
+};
+function privacyPage() {
+  const P = PRIV[lang()] || PRIV.en, mk = parts => parts.map(x => typeof x === "string" ? x : term(x.t, x.d));
+  const out = [h("div", { class: "hero" }, h("h1", {}, P.title), h("p", {}, P.sub)), h("div", { class: "note lime" }, ...mk(P.intro))];
+  P.clauses(cfg.student_transcript).forEach(([t, parts], i) => out.push(clause(i + 1, t, ...mk(parts))));
+  page(...out);
+  consentSection().then(n => main.append(n));
+}
+
+/* ======================= ADMIN ======================= */
+const hrs = secs => (secs / 3600).toFixed(1) + " h";
+async function adminDash() {
+  page(hero("Administrator Dashboard", user.name), h("div", { class: "card" }, "Loading..."));
+  try {
+    const [s, ss, cs] = await Promise.all([api("/admin/stats"), api("/admin/sessions"), api("/classes")]);
+    const u = s.users, se = s.sessions, total = ss.reduce((a, x) => a + (x.duration_sec || 0), 0);
+    const out = [hero("Administrator Dashboard", user.name + " · all schools data on this server"),
+      h("div", { class: "stats" }, stat(ss.length, "Total Sessions Logged"), stat(hrs(total), "Total Recording Hours"), stat(u.teacher || 0, "Teachers"), stat(u.student || 0, "Students"),
+        stat(s.classes, "Classes"), stat(se.completed || 0, "Completed"), stat((se.failed || 0), "Failed", "", (se.failed ? "var(--coral)" : "")), stat(mb(s.raw_audio_bytes), "Raw Audio Stored"))];
+    if (s.inactive_teachers) out.push(h("div", { class: "note gold row" }, h("b", { class: "grow" }, s.inactive_teachers + " teacher account(s) are waiting for your approval."), h("button", { class: "small", onclick: () => go("users") }, "Review →")));
+    const log = h("div", { class: "card" }, h("h2", {}, "Session log"));
+    if (!ss.length) log.append(empty("No sessions yet."));
+    else { const t = h("table", {}, th2("Date", "Teacher", "Lesson", "Duration", "Status", "Audio", ""));
+      for (const x of ss.slice(0, 30)) t.append(h("tr", {}, h("td", { class: "mut" }, when(x.created_at)), h("td", {}, h("b", {}, x.teacher_name)), h("td", {}, x.title, h("div", { class: "mut" }, x.class_name)),
+        h("td", {}, x.duration_sec ? fmt(x.duration_sec) : "-"), h("td", {}, badge(x.status), x.hidden ? h("span", { class: "badge ph" }, "hidden") : null), h("td", {}, x.has_audio ? mb(x.raw_bytes) : "-"),
+        h("td", {}, h("button", { class: "small blue", onclick: () => showSession(x.id, () => go("dash")) }, "View"))));
+      log.append(t); }
+    const cl = h("div", { class: "card" }, h("h2", {}, "Classes"));
+    if (!cs.length) cl.append(empty("No classes yet."));
+    else { const t = h("table", {}, th2("Class", "Teacher", "Code", "Students", "Sessions", ""));
+      for (const c of cs) t.append(h("tr", {}, h("td", {}, c.name, h("div", { class: "mut" }, c.subject || "")), h("td", {}, c.teacher_name),
+        h("td", {}, h("span", { class: "code" + (c.is_open ? "" : " off"), style: "font-size:14px;letter-spacing:2px" }, c.code)), h("td", {}, c.student_count), h("td", {}, c.session_count),
+        h("td", {}, h("div", { class: "row" },
+          h("button", { class: "small", onclick: () => act(async () => { await api("/classes/" + c.id, { method: "PATCH", json: { is_open: !c.is_open } }); adminDash(); }) }, c.is_open ? "Close code" : "Open code"),
+          h("button", { class: "small danger", onclick: async () => { if (await ask("Delete class '" + c.name + "' with ALL its sessions and raw audio? This cannot be undone.")) act(async () => { await api("/classes/" + c.id + "?force=true", { method: "DELETE" }); adminDash(); }); } }, "Delete")))));
+      cl.append(t); }
+    page(...out, log, cl);
+  } catch (e) { page(h("div", { class: "err" }, e.message)); }
+}
+
+async function adminAudio() {
+  page(hero("Raw Audio", "Original recordings kept on the server. Only administrators can download or delete them."), h("div", { class: "card" }, "Loading..."));
+  try {
+    const ss = (await api("/admin/sessions")), withAudio = ss.filter(s => s.has_audio), box = h("div", { class: "card" });
+    if (!ss.length) box.append(empty("No sessions yet."));
+    else { const t = h("table", {}, th2("Lesson", "Class / teacher", "Status", "Raw audio", ""));
+      for (const s of ss) t.append(h("tr", {}, h("td", {}, h("b", {}, s.title), h("div", { class: "mut" }, when(s.created_at))), h("td", {}, s.class_name, h("div", { class: "mut" }, s.teacher_name)),
+        h("td", {}, badge(s.status), s.hidden ? h("span", { class: "badge ph" }, "hidden by teacher") : null), h("td", {}, s.has_audio ? mb(s.raw_bytes) : "-"),
+        h("td", {}, h("div", { class: "row" }, h("button", { class: "small blue", onclick: () => showSession(s.id, adminAudio) }, "Open"),
+          s.has_audio ? h("button", { class: "small", onclick: () => act(() => downloadAudio(s)) }, "Download audio") : null,
+          s.hidden ? h("button", { class: "small", onclick: () => act(async () => { await api("/sessions/" + s.id + "/restore", { method: "POST" }); adminAudio(); }) }, "Restore") : null,
+          h("button", { class: "small danger", onclick: async () => { if (await ask("PERMANENTLY delete this session and its raw audio? This cannot be undone.")) act(async () => { await api("/sessions/" + s.id, { method: "DELETE" }); adminAudio(); }); } }, "Delete")))));
+      box.append(t); }
+    page(hero("Raw Audio", withAudio.length + " recording(s) stored · " + mb(withAudio.reduce((a, s) => a + s.raw_bytes, 0))), box);
+  } catch (e) { page(h("div", { class: "err" }, e.message)); }
+}
+
+async function adminUsers() {
+  const name = h("input", { type: "text", placeholder: "Full name" }), email = h("input", { type: "email", placeholder: "Email" });
+  const pw = h("input", { type: "password", placeholder: "Password (6+ characters)" });
+  const role = h("select", {}, h("option", { value: "teacher" }, "Teacher"), h("option", { value: "student" }, "Student"), h("option", { value: "admin" }, "Admin"));
+  const body = h("div", { class: "card" }, "Loading...");
+  async function load() {
+    try {
+      const us = await api("/admin/users"); clear(body);
+      const t = h("table", {}, th2("Name", "Role", "Activity", "Voice profile", "Status", "Actions"));
+      for (const u of us.sort((a, b) => (a.is_active === b.is_active ? 0 : a.is_active ? 1 : -1))) {
+        const sel = h("select", { style: "margin:0;width:auto", onchange: () => act(async () => { let cp; if (sel.value === "admin" && u.role !== "admin") { cp = await adminPw(); if (!cp) { sel.value = u.role; return; } } await api("/admin/users/" + u.id, { method: "PATCH", json: { role: sel.value, confirm_password: cp } }); load(); }) },
+          ["teacher", "student", "admin"].map(r => h("option", { value: r, selected: r === u.role }, r)));
+        const waiting = !u.is_active && u.role === "teacher";
+        t.append(h("tr", {}, h("td", {}, h("b", {}, u.name), h("div", { class: "mut" }, u.email)), h("td", {}, sel),
+          h("td", { class: "mut" }, u.role === "teacher" ? u.sessions + " session(s)" : u.role === "student" ? u.classes + " class(es)" : "-"),
+          h("td", {}, u.role === "teacher" ? h("span", { class: "badge " + (u.voice_enrolled ? "s-completed" : "") }, u.voice_enrolled ? "Enrolled ✓" : "Not enrolled") : h("span", { class: "mut" }, "—")),
+          h("td", {}, u.is_active ? h("span", { class: "ok" }, "active") : h("span", { class: waiting ? "badge s-recorded" : "err" }, waiting ? "waiting for approval" : "inactive")),
+          h("td", {}, h("div", { class: "row" },
+            h("button", { class: "small" + (waiting ? " blue" : ""), onclick: () => act(async () => { await api("/admin/users/" + u.id, { method: "PATCH", json: { is_active: !u.is_active } }); load(); }) }, u.is_active ? "Disable" : waiting ? "Approve" : "Enable"),
+            h("button", { class: "small", onclick: async () => { const p = await askText("New password for " + u.name + " (6+ characters):"); if (p) act(async () => { let cp; if (u.role === "admin" && u.id !== user.id) { cp = await adminPw(); if (!cp) return; } await api("/admin/users/" + u.id, { method: "PATCH", json: { password: p, confirm_password: cp } }); toast("Password changed ✓", "ok"); }); } }, "Reset password"),
+            h("button", { class: "small danger", onclick: async () => { if (await ask("Delete " + u.name + "?")) act(async () => { await api("/admin/users/" + u.id, { method: "DELETE" }); load(); }); } }, "Delete")))));
+      }
+      body.append(t);
+    } catch (e) { clear(body); body.append(h("div", { class: "err" }, e.message)); }
+  }
+  page(hero("User Management", "Approve teachers, add accounts, reset passwords"),
+    h("div", { class: "card" }, h("h2", {}, "Add a user"), h("div", { class: "row" }, h("div", { class: "grow" }, name), h("div", { class: "grow" }, email)),
+      h("div", { class: "row" }, h("div", { class: "grow" }, pw), h("div", { class: "grow" }, role)),
+      h("button", { class: "primary", onclick: () => act(async () => { let cp; if (role.value === "admin") { cp = await adminPw(); if (!cp) return; } await api("/admin/users", { method: "POST", json: { name: name.value, email: email.value, password: pw.value, role: role.value, confirm_password: cp } }); name.value = email.value = pw.value = ""; load(); }) }, "Create user")),
+    body);
+  load();
+}
+
+
+/* ---------- teacher voice profile (for Teacher/Student labels) ---------- */
 /* ---------- teacher voice profile (for Teacher/Student labels) ---------- */
 function voiceCard() {
   const box = h("div", { class: "card" }, "Loading...");
@@ -149,61 +547,6 @@ function voiceCard() {
   }
   load();
   return box;
-}
-
-async function teacherHome() {
-  const name = h("input", { type: "text", placeholder: "Class name, e.g. Database Management - 11 STEM A" });
-  const subj = h("input", { type: "text", placeholder: "Subject (optional)" });
-  const list = h("div", { class: "grid" }, "Loading...");
-  const create = async () => act(async () => {
-    await api("/classes", { method: "POST", json: { name: name.value, subject: subj.value } });
-    name.value = ""; subj.value = ""; load();
-  });
-  async function load() {
-    try {
-      const cs = await api("/classes"); clear(list);
-      if (!cs.length) list.append(h("div", { class: "mut" }, "No classes yet. Create your first class above."));
-      for (const c of cs) list.append(h("div", { class: "card class-card", onclick: () => teacherClass(c.id) },
-        h("h3", {}, c.name), h("div", { class: "mut" }, c.subject || "No subject"),
-        h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "code" + (c.is_open ? "" : " off"), style: "font-size:16px;letter-spacing:3px" }, c.code),
-          h("span", { class: "mut" }, c.student_count + " students, " + c.session_count + " sessions"))));
-    } catch (e) { clear(list); list.append(h("div", { class: "err" }, e.message)); }
-  }
-  page(hero("Hello, " + user.name.split(" ")[0], "Teacher home - your classes and recordings"), voiceCard(),
-    h("div", { class: "card" }, h("h2", {}, "Create a class"),
-      h("div", { class: "row" }, h("div", { class: "grow" }, name), h("div", { class: "grow" }, subj)),
-      h("button", { class: "primary", onclick: create }, "Create class and get join code")),
-    h("div", {}, h("h2", {}, "Your classes"), list));
-  load();
-}
-
-async function teacherClass(cid) {
-  let c;
-  try { c = await api("/classes/" + cid); } catch (e) { alert(e.message); return teacherHome(); }
-  const back = () => teacherClass(cid);
-  const codeBox = h("span", { class: "code" + (c.is_open ? "" : " off") }, c.code);
-  const info = h("div", { class: "card" },
-    h("div", { class: "row" }, h("button", { onclick: teacherHome }, "< All classes")),
-    h("h2", { style: "margin-top:12px" }, c.name), h("div", { class: "mut" }, c.subject || ""),
-    h("p", { class: "mut", style: "margin:12px 0 6px" }, "Students enter this code to join your class:"),
-    h("div", { class: "row" }, codeBox,
-      h("button", { class: "small", onclick: () => navigator.clipboard && navigator.clipboard.writeText(c.code) }, "Copy"),
-      h("button", { class: "small", onclick: () => act(async () => { await api("/classes/" + cid, { method: "PATCH", json: { is_open: !c.is_open } }); back(); }) }, c.is_open ? "Close joining" : "Open joining"),
-      h("button", { class: "small", onclick: () => { if (confirm("Make a new code? The old code will stop working.")) act(async () => { await api("/classes/" + cid, { method: "PATCH", json: { regenerate_code: true } }); back(); }); } }, "New code")));
-
-  const sess = h("div", { class: "card" }, h("h2", {}, "Sessions"));
-  if (!c.sessions.length) sess.append(h("div", { class: "mut" }, "No recordings yet."));
-  else {
-    const t = h("table", {}, h("tr", {}, h("th", {}, "Title"), h("th", {}, "Date"), h("th", {}, "Length"), h("th", {}, "Status")));
-    for (const s of c.sessions) t.append(h("tr", { class: "click", onclick: () => showSession(s.id, back) },
-      h("td", {}, s.title), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, s.duration_sec ? fmt(s.duration_sec) : "-"), h("td", {}, badge(s.status))));
-    sess.append(t);
-  }
-  const stu = h("div", { class: "card" }, h("h2", {}, "Students (" + c.students.length + ")"));
-  if (!c.students.length) stu.append(h("div", { class: "mut" }, "Nobody has joined yet. Share the code above."));
-  for (const s of c.students) stu.append(h("div", { class: "row", style: "padding:4px 0" }, h("span", { class: "grow" }, s.name, " ", h("span", { class: "mut" }, s.email)),
-    h("button", { class: "small danger", onclick: () => { if (confirm("Remove " + s.name + " from this class?")) act(async () => { await api("/classes/" + cid + "/students/" + s.id, { method: "DELETE" }); back(); }); } }, "Remove")));
-  page(info, recorderCard(cid, id => showSession(id, back)), sess, stu);
 }
 
 /* ---------- noise monitoring (alert only: it never changes or cleans the audio) ---------- */
@@ -315,49 +658,9 @@ function recorderCard(classId, onSaved) {
     h("div", { class: "mut" }, "For testing: upload an existing audio file instead"), h("div", { class: "row" }, file, upBtn));
 }
 
-/* ======================= STUDENT ======================= */
-async function studentHome() {
-  const code = h("input", { type: "text", placeholder: "Class code, e.g. 7K3M9P", maxlength: "12", style: "text-transform:uppercase;letter-spacing:3px;font-weight:600" });
-  const msg = h("div", { class: "mut" });
-  const list = h("div", { class: "grid" }, "Loading...");
-  const join = async () => {
-    msg.className = "mut"; msg.textContent = "";
-    try { const c = await api("/classes/join", { method: "POST", json: { code: code.value } }); code.value = ""; msg.className = "ok"; msg.textContent = "Joined " + c.name; load(); }
-    catch (e) { msg.className = "err"; msg.textContent = e.message; }
-  };
-  code.addEventListener("keydown", ev => { if (ev.key === "Enter") join(); });
-  async function load() {
-    try {
-      const cs = await api("/classes"); clear(list);
-      if (!cs.length) list.append(h("div", { class: "mut" }, "You have not joined a class yet. Ask your teacher for the class code."));
-      for (const c of cs) list.append(h("div", { class: "card class-card", onclick: () => studentClass(c.id) },
-        h("h3", {}, c.name), h("div", { class: "mut" }, c.subject || ""), h("div", { class: "mut" }, "Teacher: " + c.teacher_name),
-        h("div", { style: "margin-top:6px" }, c.session_count + " lesson(s) available")));
-    } catch (e) { clear(list); list.append(h("div", { class: "err" }, e.message)); }
-  }
-  page(hero("Hello, " + user.name.split(" ")[0], "Student home - join a class with the code from your teacher"), h("div", { class: "card" }, h("h2", {}, "Join a class"), h("div", { class: "row" }, h("div", { class: "grow" }, code), h("button", { class: "primary", onclick: join, style: "margin-bottom:10px" }, "Join")), msg),
-    h("div", {}, h("h2", {}, "My classes"), list));
-  load();
-}
-
-async function studentClass(cid) {
-  let c;
-  try { c = await api("/classes/" + cid); } catch (e) { alert(e.message); return studentHome(); }
-  const back = () => studentClass(cid);
-  const box = h("div", { class: "card" }, h("div", { class: "row" }, h("button", { onclick: studentHome }, "< My classes"),
-      h("span", { class: "grow" }), h("button", { class: "small danger", onclick: () => { if (confirm("Leave this class?")) act(async () => { await api("/classes/" + cid + "/leave", { method: "POST" }); studentHome(); }); } }, "Leave class")),
-    h("h2", { style: "margin-top:12px" }, c.name), h("div", { class: "mut" }, (c.subject || "") + " - Teacher: " + c.teacher_name));
-  if (!c.sessions.length) box.append(h("p", { class: "mut" }, "No lessons are available yet."));
-  else {
-    const t = h("table", {}, h("tr", {}, h("th", {}, "Lesson"), h("th", {}, "Date"), h("th", {}, "Length")));
-    for (const s of c.sessions) t.append(h("tr", { class: "click", onclick: () => showSession(s.id, back) }, h("td", {}, s.title), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, fmt(s.duration_sec))));
-    box.append(t);
-  }
-  page(box);
-}
-
 /* ======================= SESSION DETAIL (all roles) ======================= */
-async function showSession(id, back) {
+/* ======================= SESSION DETAIL (all roles) ======================= */
+async function showSession(id, back, focus) {
   const wrap = h("div", { class: "card" }, "Loading...");
   page(h("div", {}, h("button", { onclick: back }, "< Back")), wrap);
   const isStaff = user.role !== "student";
@@ -379,19 +682,21 @@ async function showSession(id, back) {
       clearInterval(pollTimer); pollTimer = setInterval(render, 4000);
     } else clearInterval(pollTimer);
     if (s.status === "completed") {
-      wrap.append(h("h2", { style: "margin-top:16px" }, "Transcript ", s.transcript_hidden ? null : s.segments.some(x => x.speaker !== "Unlabeled") ? null : h("span", { class: "badge ph" }, "no speaker labels (teacher voice profile needed)")));
+      wrap.append(h("h2", { id: "sec-transcript", style: "margin-top:16px" }, "Transcript ", s.transcript_hidden ? null : s.segments.some(x => x.speaker !== "Unlabeled") ? null : h("span", { class: "badge ph" }, "no speaker labels (teacher voice profile needed)")));
       const t = h("div", {});
-      for (const x of s.segments) t.append(h("div", { class: "seg " + x.speaker }, h("div", { class: "meta" }, fmt(x.start), h("span", { class: "who" }, x.speaker)), h("div", {}, x.text)));
+      for (const x of s.segments) t.append(h("div", { class: "seg " + x.speaker }, h("div", { class: "meta" }, fmt(x.start), h("span", { class: "who" }, x.speaker)), h("div", {}, x.text), x.langs ? h("div", { class: "lg" }, langLine(x.langs)) : null));
       wrap.append(s.transcript_hidden ? h("div", { class: "mut" }, "Your teacher shares the summary, keywords and flashcards. The full transcript is for the teacher only.") : s.segments.length ? t : h("div", { class: "mut" }, "No speech detected."));
       if (s.corrections) wrap.append(h("div", { class: "mut", style: "margin-top:6px" }, s.corrections + " word(s) corrected by the teacher."));
       if (isStaff) wrap.append(spellingPanel(s, render));
       for (const sm of s.summaries) {
-        wrap.append(h("h2", { style: "margin-top:18px" }, (sm.type === "extractive" ? "Key sentences" : "Overview"), sm.placeholder ? h("span", { class: "badge ph" }, "placeholder") : null));
+        wrap.append(h("h2", { id: "sec-summary", style: "margin-top:18px" }, (sm.type === "extractive" ? "Key sentences" : "Overview"), sm.placeholder ? h("span", { class: "badge ph" }, "placeholder") : null));
         for (const line of sm.content.split("\n").filter(Boolean)) wrap.append(h("div", {}, "- " + line));
       }
       wrap.append(h("h2", { style: "margin-top:18px" }, "Keywords ", s.keywords.some(k => k.placeholder) ? h("span", { class: "badge ph" }, "placeholder") : null),
         h("div", { class: "row" }, s.keywords.map(k => h("span", { class: "badge" }, k.keyword))));
-      wrap.append(h("h2", { style: "margin-top:18px" }, "Flashcards ", h("span", { class: "badge ph" }, "placeholder")));
+      wrap.append(h("div", { class: "row", style: "margin-top:18px" }, h("h2", { id: "sec-flashcards", style: "margin:0" }, "Flashcards ", isStaff ? pill(s.deck_status) : null),
+        user.role === "teacher" ? h("button", { class: "small blue", onclick: () => flashcardEdit(id) }, s.deck_status === "draft" ? "Review & edit deck" : "Edit deck") : null));
+      if (isStaff && s.deck_status === "draft" && s.flashcards.length) wrap.append(h("div", { class: "mut" }, "Students cannot see this deck until the teacher publishes it."));
       for (const f of s.flashcards) wrap.append(h("div", { class: "card q" }, h("b", {}, "Q: " + f.question), h("div", {}, "A: " + f.answer)));
     }
     if (isStaff && s.status !== "processing") {
@@ -399,14 +704,14 @@ async function showSession(id, back) {
       if (user.role === "admin") {
         if (s.has_audio) row.append(h("button", { onclick: () => act(() => downloadAudio(s)) }, "Download raw audio (" + mb(s.raw_bytes) + ")"));
         if (s.hidden) row.append(h("button", { onclick: () => act(async () => { await api("/sessions/" + id + "/restore", { method: "POST" }); render(); }) }, "Restore for teacher"));
-        row.append(h("button", { class: "danger", onclick: () => { if (confirm("PERMANENTLY delete this session and its raw audio? This cannot be undone.")) act(async () => { await api("/sessions/" + id, { method: "DELETE" }); back(); }); } }, "Delete permanently"));
+        row.append(h("button", { class: "danger", onclick: async () => { if (await ask("PERMANENTLY delete this session and its raw audio? This cannot be undone.")) act(async () => { await api("/sessions/" + id, { method: "DELETE" }); back(); }); } }, "Delete permanently"));
       } else {
-        row.append(h("button", { class: "danger", onclick: () => { if (confirm("Delete this session? It will disappear for you and your students.")) act(async () => { await api("/sessions/" + id, { method: "DELETE" }); back(); }); } }, "Delete session"));
+        row.append(h("button", { class: "danger", onclick: async () => { if (await ask("Delete this session? It will disappear for you and your students.")) act(async () => { await api("/sessions/" + id, { method: "DELETE" }); back(); }); } }, "Delete session"));
       }
       wrap.append(row);
     }
   }
-  render();
+  render().then(() => { if (focus) { const e = document.getElementById("sec-" + focus); if (e) e.scrollIntoView(); } });
 }
 
 /* ---------- Bisaya spelling suggestions (teacher approves each change) ---------- */
@@ -439,104 +744,6 @@ async function downloadAudio(s) {
   const blob = await api("/sessions/" + s.id + "/audio", { blob: true });
   const a = h("a", { href: URL.createObjectURL(blob), download: "session_" + s.id + "_" + s.title.replace(/[^\w-]+/g, "_") });
   document.body.append(a); a.click(); a.remove();
-}
-
-/* ======================= ADMIN (own layout) ======================= */
-function adminApp() {
-  const nav = h("div", { class: "sidebar" }, h("div", { class: "brand" }, "BOSES"), h("div", { class: "sub" }, "Administrator console"));
-  main = h("div", { class: "admin-main" });
-  const pages = [["Overview", adminOverview], ["Users", adminUsers], ["Classes", adminClasses], ["Sessions and audio", adminSessions]];
-  const btns = [];
-  pages.forEach(([label, fn]) => {
-    const b = h("button", { onclick: () => { btns.forEach(x => x.classList.remove("on")); b.classList.add("on"); fn(); } }, label);
-    btns.push(b); nav.append(b);
-  });
-  nav.append(h("div", { class: "foot" }, user.name, h("br"), h("button", { class: "small", style: "margin-top:8px", onclick: logout }, "Log out")));
-  root.append(h("div", { class: "admin" }, nav, main));
-  btns[0].classList.add("on"); adminOverview();
-}
-
-async function adminOverview() {
-  page(h("h2", {}, "Overview"), h("div", { class: "mut" }, "Loading..."));
-  try {
-    const s = await api("/admin/stats");
-    const st = (label, v) => h("div", { class: "stat" }, h("b", {}, v), h("span", { class: "mut" }, label));
-    const u = s.users, se = s.sessions;
-    page(h("h2", {}, "Overview"),
-      h("div", { class: "stats" }, st("Teachers", u.teacher || 0), st("Teachers waiting for approval", s.inactive_teachers || 0), st("Students", u.student || 0), st("Admins", u.admin || 0), st("Classes", s.classes), st("Enrollments", s.enrollments)),
-      h("div", { class: "stats" }, st("Recorded (waiting)", se.recorded || 0), st("Processing", se.processing || 0), st("Completed", se.completed || 0), st("Failed", se.failed || 0), st("Hidden by teachers", s.hidden_sessions)),
-      h("div", { class: "card" }, h("h3", {}, "Raw audio kept on the server"), h("div", {}, mb(s.raw_audio_bytes)),
-        h("div", { class: "mut" }, "Only administrators can download raw audio. When a teacher deletes a session it is only hidden and the audio stays here until you delete it permanently.")));
-  } catch (e) { page(h("div", { class: "err" }, e.message)); }
-}
-
-async function adminUsers() {
-  const name = h("input", { type: "text", placeholder: "Full name" });
-  const email = h("input", { type: "email", placeholder: "Email" });
-  const pw = h("input", { type: "password", placeholder: "Password (6+ characters)" });
-  const role = h("select", {}, h("option", { value: "teacher" }, "Teacher"), h("option", { value: "student" }, "Student"), h("option", { value: "admin" }, "Admin"));
-  const body = h("div", { class: "card" }, "Loading...");
-  async function load() {
-    try {
-      const us = await api("/admin/users"); clear(body);
-      const t = h("table", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Email"), h("th", {}, "Role"), h("th", {}, "Status"), h("th", {}, "Actions")));
-      for (const u of us) {
-        const sel = h("select", { style: "margin:0;width:auto", onchange: () => act(async () => { await api("/admin/users/" + u.id, { method: "PATCH", json: { role: sel.value } }); load(); }) },
-          ["teacher", "student", "admin"].map(r => h("option", { value: r, selected: r === u.role }, r)));
-        t.append(h("tr", {}, h("td", {}, u.name), h("td", { class: "mut" }, u.email), h("td", {}, sel),
-          h("td", {}, u.is_active ? h("span", { class: "ok" }, "active") : h("span", { class: "err" }, "inactive")),
-          h("td", {}, h("div", { class: "row" },
-            h("button", { class: "small", onclick: () => act(async () => { await api("/admin/users/" + u.id, { method: "PATCH", json: { is_active: !u.is_active } }); load(); }) }, u.is_active ? "Disable" : "Enable"),
-            h("button", { class: "small", onclick: () => { const p = prompt("New password for " + u.name + " (6+ characters):"); if (p) act(async () => { await api("/admin/users/" + u.id, { method: "PATCH", json: { password: p } }); alert("Password changed."); }); } }, "Reset password"),
-            h("button", { class: "small danger", onclick: () => { if (confirm("Delete " + u.name + "?")) act(async () => { await api("/admin/users/" + u.id, { method: "DELETE" }); load(); }); } }, "Delete")))));
-      }
-      body.append(t);
-    } catch (e) { clear(body); body.append(h("div", { class: "err" }, e.message)); }
-  }
-  page(h("h2", {}, "Users"),
-    h("div", { class: "card" }, h("h3", {}, "Add a user"), h("div", { class: "row" }, h("div", { class: "grow" }, name), h("div", { class: "grow" }, email)),
-      h("div", { class: "row" }, h("div", { class: "grow" }, pw), h("div", { class: "grow" }, role)),
-      h("button", { class: "primary", onclick: () => act(async () => { await api("/admin/users", { method: "POST", json: { name: name.value, email: email.value, password: pw.value, role: role.value } }); name.value = email.value = pw.value = ""; load(); }) }, "Create user")),
-    body);
-  load();
-}
-
-async function adminClasses() {
-  const body = h("div", { class: "card" }, "Loading...");
-  async function load() {
-    try {
-      const cs = await api("/classes"); clear(body);
-      if (!cs.length) { body.append(h("div", { class: "mut" }, "No classes yet.")); return; }
-      const t = h("table", {}, h("tr", {}, h("th", {}, "Class"), h("th", {}, "Teacher"), h("th", {}, "Code"), h("th", {}, "Students"), h("th", {}, "Sessions"), h("th", {}, "")));
-      for (const c of cs) t.append(h("tr", {}, h("td", {}, c.name, h("div", { class: "mut" }, c.subject || "")), h("td", {}, c.teacher_name),
-        h("td", {}, h("span", { class: "code" + (c.is_open ? "" : " off"), style: "font-size:14px;letter-spacing:2px" }, c.code)), h("td", {}, c.student_count), h("td", {}, c.session_count),
-        h("td", {}, h("div", { class: "row" },
-          h("button", { class: "small", onclick: () => act(async () => { await api("/classes/" + c.id, { method: "PATCH", json: { is_open: !c.is_open } }); load(); }) }, c.is_open ? "Close code" : "Open code"),
-          h("button", { class: "small danger", onclick: () => { if (confirm("Delete class '" + c.name + "' with ALL its sessions and raw audio? This cannot be undone.")) act(async () => { await api("/classes/" + c.id + "?force=true", { method: "DELETE" }); load(); }); } }, "Delete")))));
-      body.append(t);
-    } catch (e) { clear(body); body.append(h("div", { class: "err" }, e.message)); }
-  }
-  page(h("h2", {}, "Classes"), body); load();
-}
-
-async function adminSessions() {
-  const body = h("div", { class: "card" }, "Loading...");
-  const back = adminSessions;
-  async function load() {
-    try {
-      const ss = await api("/admin/sessions"); clear(body);
-      if (!ss.length) { body.append(h("div", { class: "mut" }, "No sessions yet.")); return; }
-      const t = h("table", {}, h("tr", {}, h("th", {}, "Session"), h("th", {}, "Class / teacher"), h("th", {}, "Status"), h("th", {}, "Raw audio"), h("th", {}, "")));
-      for (const s of ss) t.append(h("tr", {}, h("td", {}, s.title, h("div", { class: "mut" }, when(s.created_at))),
-        h("td", {}, s.class_name, h("div", { class: "mut" }, s.teacher_name)),
-        h("td", {}, badge(s.status), s.hidden ? h("span", { class: "badge ph" }, "hidden") : null),
-        h("td", {}, s.has_audio ? mb(s.raw_bytes) : "-"),
-        h("td", {}, h("div", { class: "row" }, h("button", { class: "small", onclick: () => showSession(s.id, back) }, "Open"),
-          s.has_audio ? h("button", { class: "small", onclick: () => act(() => downloadAudio(s)) }, "Download audio") : null))));
-      body.append(t);
-    } catch (e) { clear(body); body.append(h("div", { class: "err" }, e.message)); }
-  }
-  page(h("h2", {}, "Sessions and raw audio"), body); load();
 }
 
 token = sessionStorage.getItem("boses_token");

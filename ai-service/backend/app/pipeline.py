@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
+from . import language_id as langid
 from . import nlp_placeholder as nlp
 from . import speakers
 from .config import FAKE_AI, PROCESSED_DIR, WHISPER_MODEL
@@ -91,9 +92,14 @@ def run(session_id: int):
                     roles = speakers.label_segments(segs, speakers.windows(dst, json.loads(voice.embedding)))
                 except Exception:
                     pass
-            for (a, b, t), role in zip(segs, roles):
+            try:  # language tags per segment, e.g. "ceb:62,eng:30,fil:8" (optional: never blocks the transcript)
+                prior = langid.doc_prior([t for _, _, t in segs])
+                tags = [langid.tag_string(langid.summarize(langid.analyze(t, prior=prior))) for _, _, t in segs]
+            except Exception:
+                tags = [None] * len(segs)
+            for (a, b, t), role, tag in zip(segs, roles, tags):
                 db.add(TranscriptSegment(session_id=s.id, start_time=a, end_time=b,
-                                         speaker_role=role, text=t))
+                                         speaker_role=role, language_tags=tag or None, text=t))
             full = " ".join(t for _, _, t in segs)
             ext = nlp.extractive(full)
             db.add(Summary(session_id=s.id, summary_type="extractive", content="\n".join(ext)))

@@ -127,3 +127,36 @@ class TeacherVoice(Base):
     embedding: Mapped[str] = mapped_column(Text)  # JSON list of floats
     voiced_seconds: Mapped[float] = mapped_column(Float, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ConsentForm(Base):
+    """A signed consent form (PDF) uploaded by the person it belongs to (or by a teacher for parents)."""
+    __tablename__ = "consent_forms"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # principal | teacher | parent | student
+    uploader_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    classroom_id: Mapped[int | None] = mapped_column(ForeignKey("classrooms.id"), nullable=True, index=True)
+    label: Mapped[str | None] = mapped_column(String(160), nullable=True)  # e.g. the student a parent form covers
+    file_name: Mapped[str] = mapped_column(String(200))
+    stored_path: Mapped[str] = mapped_column(String(500))
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class FlashcardDeck(Base):
+    """Publication state of one session's flashcards. No row = draft (students cannot see it yet)."""
+    __tablename__ = "flashcard_decks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("class_sessions.id"), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | published
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class FlashcardProgress(Base):
+    """A student has opened (flipped) a card. One row per student and card; used for the leaderboard."""
+    __tablename__ = "flashcard_progress"
+    __table_args__ = (UniqueConstraint("student_id", "card_id", name="uq_card_seen"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("flashcards.id"), index=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime, default=now)

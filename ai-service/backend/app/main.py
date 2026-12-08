@@ -14,11 +14,11 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import admin, classes, pipeline, speakers, spelling
+from . import admin, classes, consent, flashcards, language, pipeline, speakers, spelling
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
 from .config import (ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
-                     TEACHER_SIGNUP)
+                     STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
 from .db import Base, engine, get_db
 from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User, WordFix
 from .security import current_user, hash_password, make_token, require_role, verify_password
@@ -29,6 +29,9 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:8001", "http
                    allow_methods=["*"], allow_headers=["*"])
 app.include_router(classes.router)
 app.include_router(admin.router)
+app.include_router(consent.router)
+app.include_router(flashcards.router)
+app.include_router(language.router)
 
 
 class Register(BaseModel):
@@ -104,6 +107,41 @@ def login(body: Login, db: Session = Depends(get_db)):
 @app.get("/api/me")
 def me(user: User = Depends(current_user)):
     return user_json(user)
+
+
+class EditMe(BaseModel):
+    name: str
+
+
+class NewPassword(BaseModel):
+    current: str
+    new: str
+
+
+@app.get("/api/config")
+def config_for_ui(user: User = Depends(current_user)):
+    return {"student_transcript": STUDENT_TRANSCRIPT, "password_min": PASSWORD_MIN}
+
+
+@app.patch("/api/me")
+def edit_me(body: EditMe, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Name cannot be empty")
+    user.name = name[:120]
+    db.commit()
+    return user_json(user)
+
+
+@app.post("/api/me/password")
+def change_password(body: NewPassword, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not verify_password(body.current, user.password_hash):
+        raise HTTPException(400, "Current password is wrong")
+    if len(body.new) < PASSWORD_MIN:
+        raise HTTPException(400, f"New password must be at least {PASSWORD_MIN} characters")
+    user.password_hash = hash_password(body.new)
+    db.commit()
+    return {"changed": True}
 
 
 @app.get("/api/me/voice")

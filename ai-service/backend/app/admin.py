@@ -6,17 +6,25 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from . import consent
 from .common import session_json, user_json
 from .config import PASSWORD_MIN
 from .db import get_db
-from .models import ClassSession, Classroom, Enrollment, User
-from .security import hash_password, require_role
+from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User
+from .security import hash_password, require_role, verify_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_role("admin"))])
 ROLES = {"teacher", "student", "admin"}
 
 
+def need_admin_password(me: User, given: str | None):
+    """Creating or promoting an administrator needs the acting admin's own password again."""
+    if not given or not verify_password(given, me.password_hash):
+        raise HTTPException(403, "Your administrator password is required and it did not match")
+
+
 class NewUser(BaseModel):
+    confirm_password: str | None = None
     name: str
     email: str
     password: str
@@ -24,6 +32,7 @@ class NewUser(BaseModel):
 
 
 class EditUser(BaseModel):
+    confirm_password: str | None = None
     name: str | None = None
     role: str | None = None
     is_active: bool | None = None
@@ -44,17 +53,24 @@ def stats(db: Session = Depends(get_db)):
             "hidden_sessions": db.scalar(select(func.count()).select_from(ClassSession)
                                          .where(ClassSession.hidden_by_teacher.is_(True))) or 0,
             "raw_audio_bytes": raw_bytes,
+            "consent_forms": consent.counts(db),
             "inactive_teachers": db.scalar(select(func.count()).select_from(User)
                                            .where(User.role == "teacher", User.is_active.is_(False))) or 0}
 
 
 @router.get("/users")
 def users(db: Session = Depends(get_db)):
-    return [user_json(u) for u in db.scalars(select(User).order_by(User.role, User.name))]
+    taught = dict(db.execute(select(ClassSession.teacher_id, func.count()).group_by(ClassSession.teacher_id)).all())
+    joined = dict(db.execute(select(Enrollment.student_id, func.count()).group_by(Enrollment.student_id)).all())
+    voiced = {i for (i,) in db.execute(select(TeacherVoice.user_id))}
+    return [{**user_json(u), "sessions": taught.get(u.id, 0), "classes": joined.get(u.id, 0),
+             "voice_enrolled": u.id in voiced} for u in db.scalars(select(User).order_by(User.role, User.name))]
 
 
 @router.post("/users")
-def create_user(body: NewUser, db: Session = Depends(get_db)):
+def create_user(body: NewUser, me: User = Depends(require_role("admin")), db: Session = Depends(get_db)):
+    if body.role == "admin":
+        need_admin_password(me, body.confirm_password)
     email = body.email.strip().lower()
     if body.role not in ROLES:
         raise HTTPException(400, "Role must be teacher, student or admin")
@@ -73,6 +89,8 @@ def edit_user(uid: int, body: EditUser, me: User = Depends(require_role("admin")
     u = db.get(User, uid)
     if u is None:
         raise HTTPException(404, "User not found")
+    if body.role == "admin" and u.role != "admin" or body.password and u.role == "admin" and u.id != me.id:
+        need_admin_password(me, body.confirm_password)  # promoting to admin, or resetting another admin's password
     if u.id == me.id and (body.is_active is False or (body.role and body.role != "admin")):
         raise HTTPException(400, "You cannot disable or demote your own account")
     if body.name and body.name.strip():
