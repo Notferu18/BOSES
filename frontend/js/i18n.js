@@ -5,6 +5,11 @@ const LKEY = "boses_lang";
 function lang() { try { return localStorage.getItem(LKEY) || "en"; } catch (_) { return "en"; } }
 
 const FIL = {
+  "Noise cleanup: Light (recommended)": "Paglilinis ng ingay: Magaan (inirerekomenda)", "Noise cleanup: Strong (noisy room)": "Paglilinis ng ingay: Malakas (maingay na kuwarto)", "Noise cleanup: Off": "Paglilinis ng ingay: Naka-off",
+  "↻ Reprocess this recording": "↻ Iproseso muli ang recording", "Reprocess": "Iproseso muli",
+  "✎ Rewrite summary & flashcards": "✎ Isulat muli ang buod at flashcards", "Rewrite": "Isulat muli",
+  "Rewrite the overview, keywords and flashcards from the transcript as it is now? Edited flashcards for this session are replaced. The audio is not processed again.": "Isulat muli ang pangkalahatang-ideya, keywords at flashcards base sa transcript ngayon? Papalitan ang mga na-edit na flashcard ng session na ito. Hindi na ipoproseso ulit ang audio.",
+  "Training data": "Datos para sa pagsasanay", "Export training data (ZIP)": "I-export ang training data (ZIP)",
   "Forgot password?": "Nakalimutan ang password?", "Check your email": "Tingnan ang iyong email", "Confirm email": "Kumpirmahin ang email", "Send a new code": "Magpadala ng bagong code",
   "Back to log in": "Bumalik sa pag-log in", "Reset your password": "I-reset ang iyong password", "Send code": "Ipadala ang code", "Enter the code": "Ilagay ang code", "Change password": "Palitan ang password",
   "Notifications": "Mga abiso", "Mark all read": "Markahan lahat bilang nabasa", "Nothing new.": "Walang bago.", "Activity Log": "Talaan ng Aktibidad", "All actions": "Lahat ng aksyon",

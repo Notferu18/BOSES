@@ -1,0 +1,224 @@
+{
+  "generated_at": "2026-12-08 13:29 UTC",
+  "wordfreq": true,
+  "cebuano_roots": 25933,
+  "sets": [
+    {
+      "labels": {
+        "ceb": {
+          "words": 71,
+          "precision": 98.4,
+          "recall": 84.5,
+          "f1": 90.9
+        },
+        "fil": {
+          "words": 53,
+          "precision": 82.5,
+          "recall": 98.1,
+          "f1": 89.7
+        },
+        "eng": {
+          "words": 62,
+          "precision": 100.0,
+          "recall": 100.0,
+          "f1": 100.0
+        }
+      },
+      "confusion": {
+        "ceb": {
+          "ceb": 60,
+          "fil": 11,
+          "eng": 0,
+          "none": 0
+        },
+        "fil": {
+          "ceb": 1,
+          "fil": 52,
+          "eng": 0,
+          "none": 0
+        },
+        "eng": {
+          "ceb": 0,
+          "fil": 0,
+          "eng": 62,
+          "none": 0
+        }
+      },
+      "accuracy": 93.5,
+      "macro_f1": 93.5,
+      "words": 186,
+      "accuracy_ci95": [
+        90.3,
+        96.8
+      ],
+      "segments": 26,
+      "percent_error_per_segment": 6.3,
+      "key": "final",
+      "note": "Held-out: written after the system was frozen, scored once"
+    },
+    {
+      "labels": {
+        "ceb": {
+          "words": 68,
+          "precision": 94.3,
+          "recall": 97.1,
+          "f1": 95.7
+        },
+        "fil": {
+          "words": 47,
+          "precision": 95.6,
+          "recall": 91.5,
+          "f1": 93.5
+        },
+        "eng": {
+          "words": 57,
+          "precision": 100.0,
+          "recall": 100.0,
+          "f1": 100.0
+        }
+      },
+      "confusion": {
+        "ceb": {
+          "ceb": 66,
+          "fil": 2,
+          "eng": 0,
+          "none": 0
+        },
+        "fil": {
+          "ceb": 4,
+          "fil": 43,
+          "eng": 0,
+          "none": 0
+        },
+        "eng": {
+          "ceb": 0,
+          "fil": 0,
+          "eng": 57,
+          "none": 0
+        }
+      },
+      "accuracy": 96.5,
+      "macro_f1": 96.4,
+      "words": 172,
+      "accuracy_ci95": [
+        93.6,
+        98.8
+      ],
+      "segments": 25,
+      "percent_error_per_segment": 3.8,
+      "key": "check",
+      "note": "Checked once, then lexicon fixed (no longer independent)"
+    },
+    {
+      "labels": {
+        "ceb": {
+          "words": 121,
+          "precision": 95.8,
+          "recall": 94.2,
+          "f1": 95.0
+        },
+        "fil": {
+          "words": 74,
+          "precision": 92.0,
+          "recall": 93.2,
+          "f1": 92.6
+        },
+        "eng": {
+          "words": 84,
+          "precision": 98.8,
+          "recall": 100.0,
+          "f1": 99.4
+        }
+      },
+      "confusion": {
+        "ceb": {
+          "ceb": 114,
+          "fil": 6,
+          "eng": 1,
+          "none": 0
+        },
+        "fil": {
+          "ceb": 5,
+          "fil": 69,
+          "eng": 0,
+          "none": 0
+        },
+        "eng": {
+          "ceb": 0,
+          "fil": 0,
+          "eng": 84,
+          "none": 0
+        }
+      },
+      "accuracy": 95.7,
+      "macro_f1": 95.7,
+      "words": 279,
+      "accuracy_ci95": [
+        93.5,
+        97.8
+      ],
+      "segments": 40,
+      "percent_error_per_segment": 4.7,
+      "key": "test",
+      "note": "Seen while fixing errors (no longer independent)"
+    },
+    {
+      "labels": {
+        "ceb": {
+          "words": 109,
+          "precision": 100.0,
+          "recall": 99.1,
+          "f1": 99.5
+        },
+        "fil": {
+          "words": 70,
+          "precision": 98.6,
+          "recall": 100.0,
+          "f1": 99.3
+        },
+        "eng": {
+          "words": 90,
+          "precision": 100.0,
+          "recall": 100.0,
+          "f1": 100.0
+        }
+      },
+      "confusion": {
+        "ceb": {
+          "ceb": 108,
+          "fil": 1,
+          "eng": 0,
+          "none": 0
+        },
+        "fil": {
+          "ceb": 0,
+          "fil": 70,
+          "eng": 0,
+          "none": 0
+        },
+        "eng": {
+          "ceb": 0,
+          "fil": 0,
+          "eng": 90,
+          "none": 0
+        }
+      },
+      "accuracy": 99.6,
+      "macro_f1": 99.6,
+      "words": 269,
+      "accuracy_ci95": [
+        98.9,
+        100.0
+      ],
+      "segments": 40,
+      "percent_error_per_segment": 0.3,
+      "key": "dev",
+      "note": "Used for tuning"
+    }
+  ],
+  "ablation": {
+    "full": 93.5,
+    "no_context": 83.3,
+    "no_char_model": 94.6
+  }
+}

@@ -106,16 +106,28 @@ def regen(cid: int, user: User = Depends(require_role("teacher")), db: Session =
     s = _own_session(db, c.session_id, user) if c else None
     if c is None:
         raise HTTPException(404, "Card not found")
-    m = re.search(r'"(.+?)"', c.question)
-    if not m:
-        raise HTTPException(422, "Only auto-generated cards can be regenerated. Edit this one by hand.")
-    kw = m.group(1).lower()
     full = " ".join(x.text for x in s.segments)
-    hits = [x for x in nlp.sentences(full) if kw in x.lower()]
-    if len(hits) < 2:
-        raise HTTPException(422, "The transcript has no other sentence about this keyword")
-    i = hits.index(c.answer) if c.answer in hits else -1
-    c.answer, c.is_placeholder = hits[(i + 1) % len(hits)], True
+    sents = nlp.sentences(full)
+    if c.question.startswith("Fill in the blank:"):       # same missing word, another sentence that contains it
+        word = c.answer.strip()
+        pat = re.compile(r"\b" + re.escape(word) + r"\b", re.I)
+        opts = ["Fill in the blank: " + nlp._blank(x, word) for x in sents if pat.search(x)]
+        opts = [q for q in dict.fromkeys(opts)]
+        if len(opts) < 2:
+            raise HTTPException(422, "The transcript has no other sentence with this word")
+        i = opts.index(c.question) if c.question in opts else -1
+        c.question = opts[(i + 1) % len(opts)]
+    else:
+        m = re.search(r'"(.+?)"', c.question) or re.match(r"What is (?:the |a |an )?(.+)\?$", c.question)
+        if not m:
+            raise HTTPException(422, "Only auto-generated cards can be regenerated. Edit this one by hand.")
+        kw = m.group(1).lower()
+        hits = [x for x in sents if kw in x.lower()]
+        if len(hits) < 2:
+            raise HTTPException(422, "The transcript has no other sentence about this keyword")
+        i = hits.index(c.answer) if c.answer in hits else -1
+        c.answer = hits[(i + 1) % len(hits)]
+    c.is_placeholder = False
     db.commit()
     return {"id": c.id, "question": c.question, "answer": c.answer}
 

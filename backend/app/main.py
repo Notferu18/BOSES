@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import account, admin, classes, consent, flashcards, language, mailer, pipeline, speakers, spelling
+from . import account, admin, classes, consent, flashcards, language, mailer, pipeline, speakers, spelling, training
 from .notify import admin_ids, audit, notify
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
@@ -35,6 +35,7 @@ app.include_router(account.router)
 app.include_router(consent.router)
 app.include_router(flashcards.router)
 app.include_router(language.router)
+app.include_router(training.router)
 
 
 class Register(BaseModel):
@@ -280,17 +281,30 @@ async def save_recording(classroom_id: int = Form(...), title: str = Form(...),
 
 
 @app.post("/api/sessions/{sid}/process")
-def process(sid: int, bg: BackgroundTasks, user: User = Depends(require_role("teacher", "admin")),
+def process(sid: int, bg: BackgroundTasks, clean: str | None = None, redo: bool = False, user: User = Depends(require_role("teacher", "admin")),
             db: Session = Depends(get_db)):
     s = get_session_or_404(db, sid, user)
     if s.status == "processing":
         raise HTTPException(409, "Already processing")
-    if s.status == "completed":
+    if s.status == "completed" and not redo:
         raise HTTPException(409, "Already processed")
     s.status, s.error = "processing", None
-    audit(db, user, "session_processed", s.title)
+    audit(db, user, "session_reprocessed" if redo else "session_processed", s.title)
     db.commit()
-    bg.add_task(pipeline.run, s.id)
+    bg.add_task(pipeline.run, s.id, clean)
+    return session_json(db, s, user)
+
+
+@app.post("/api/sessions/{sid}/notes")
+def rewrite_notes(sid: int, bg: BackgroundTasks, user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
+    """Rewrite overview, keywords and flashcards from the current transcript. Fast: no audio is processed."""
+    s = get_session_or_404(db, sid, user)
+    if s.status != "completed":
+        raise HTTPException(409, "Process the recording first")
+    s.status, s.error = "processing", None
+    audit(db, user, "notes_rewritten", s.title)
+    db.commit()
+    bg.add_task(pipeline.regen_notes, s.id)
     return session_json(db, s, user)
 
 

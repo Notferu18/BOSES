@@ -77,3 +77,17 @@ SMTP_SECURITY = os.environ.get("BOSES_SMTP_SECURITY", "starttls")  # starttls | 
 # auto = verify by email when SMTP is set up; on = always (fails if no SMTP); off = never; dev = print the code in the server window
 EMAIL_VERIFY = os.environ.get("BOSES_EMAIL_VERIFY", "auto").lower()
 CODE_MINUTES = 15
+
+# Noise cleanup applied to the audio that goes to Whisper: off | light | strong (teachers can also pick per recording)
+CLEAN_AUDIO = os.environ.get("BOSES_CLEAN_AUDIO", "light").lower()
+
+# Speech engine: whisper (default) | ceb (only the Cebuano CTC model) | hybrid (Whisper + Cebuano model, picked per 30 s window)
+ASR_ENGINE = os.environ.get("BOSES_ASR_ENGINE", "whisper").lower()
+CEB_MODEL_DIR = os.environ.get("BOSES_CEB_MODEL", str(Path(__file__).resolve().parent.parent / "models" / "final-model-v2"))
+
+# Local language model for the overview, keywords and flashcards (runs on your PC through Ollama, https://ollama.com).
+# auto = use it when Ollama is running, otherwise fall back to the built-in rules; off = never use it.
+LLM_MODE = os.environ.get("BOSES_LLM", "auto").lower()
+LLM_URL = os.environ.get("BOSES_LLM_URL", "http://127.0.0.1:11434").rstrip("/")
+LLM_MODEL = os.environ.get("BOSES_LLM_MODEL", "gemma3:4b")
+LLM_TIMEOUT = int(os.environ.get("BOSES_LLM_TIMEOUT", "600"))

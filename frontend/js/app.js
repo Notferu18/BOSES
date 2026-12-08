@@ -491,7 +491,11 @@ async function adminAudio() {
           s.hidden ? h("button", { class: "small", onclick: () => act(async () => { await api("/sessions/" + s.id + "/restore", { method: "POST" }); adminAudio(); }) }, "Restore") : null,
           h("button", { class: "small danger", onclick: async () => { if (await ask("PERMANENTLY delete this session and its raw audio? This cannot be undone.")) act(async () => { await api("/sessions/" + s.id, { method: "DELETE" }); adminAudio(); }); } }, "Delete")))));
       box.append(t); }
-    page(hero("Raw Audio", withAudio.length + " recording(s) stored · " + mb(withAudio.reduce((a, s) => a + s.raw_bytes, 0))), box);
+    const exp = h("div", { class: "card" }, h("h2", {}, "Training data"),
+      h("p", { class: "mut" }, "Cuts every processed session into short clips and pairs each with its transcript (after the teachers' spelling fixes), ready to fine-tune Whisper on Google Colab. Read the transcripts first: the model learns whatever text is in them. Contains student voices: keep the file private."),
+      h("button", { class: "primary", onclick: () => act(async () => { toast("Preparing the file, this can take a minute...", "ok"); const b = await api("/admin/training-export", { blob: true });
+        const l = h("a", { href: URL.createObjectURL(b), download: "boses_training_data.zip" }); document.body.append(l); l.click(); l.remove(); toast("Training data downloaded ✓", "ok"); }) }, "Export training data (ZIP)"));
+    page(hero("Raw Audio", withAudio.length + " recording(s) stored · " + mb(withAudio.reduce((a, s) => a + s.raw_bytes, 0))), box, exp);
   } catch (e) { page(h("div", { class: "err" }, e.message)); }
 }
 
@@ -695,8 +699,11 @@ async function showSession(id, back, focus) {
       h("span", { class: "mut" }, s.class_name + "  -  " + when(s.created_at) + (s.duration_sec ? "  -  " + fmt(s.duration_sec) : ""))));
     if (s.error) wrap.append(h("div", { class: "err" }, "Error: " + s.error));
     if (isStaff && (s.status === "recorded" || s.status === "failed")) {
-      wrap.append(h("p", {}, h("button", { class: "primary", onclick: () => act(async () => { await api("/sessions/" + id + "/process", { method: "POST" }); render(); }) },
-        s.status === "failed" ? "Retry processing" : "Process this recording")));
+      const clean = h("select", { style: "width:auto;margin:0 0 0 10px" }, [["light", "Noise cleanup: Light (recommended)"], ["strong", "Noise cleanup: Strong (noisy room)"], ["off", "Noise cleanup: Off"]].map(([v, l]) => h("option", { value: v }, l)));
+      try { clean.value = localStorage.getItem("boses_clean") || "light"; } catch (_) {}
+      clean.onchange = () => { try { localStorage.setItem("boses_clean", clean.value); } catch (_) {} };
+      wrap.append(h("p", { class: "row" }, h("button", { class: "primary", onclick: () => act(async () => { await api("/sessions/" + id + "/process?clean=" + clean.value, { method: "POST" }); render(); }) },
+        s.status === "failed" ? "Retry processing" : "Process this recording"), clean));
     }
     if (s.status === "processing") {
       const pr = s.progress || { percent: 3, stage: "Starting" };
@@ -710,6 +717,12 @@ async function showSession(id, back, focus) {
       const t = h("div", {});
       for (const x of s.segments) t.append(h("div", { class: "seg " + x.speaker }, h("div", { class: "meta" }, fmt(x.start), h("span", { class: "who" }, x.speaker)), h("div", {}, x.text), x.langs ? h("div", { class: "lg" }, langLine(x.langs)) : null));
       wrap.append(s.transcript_hidden ? h("div", { class: "mut" }, "Your teacher shares the summary, keywords and flashcards. The full transcript is for the teacher only.") : s.segments.length ? t : h("div", { class: "mut" }, "No speech detected."));
+      if (isStaff) wrap.append(h("div", { class: "row", style: "margin:6px 0 2px" }, h("button", { class: "small", onclick: async () => {
+        if (!(await ask("Run this recording again? The transcript, summary, keywords and flashcards are replaced. Spelling fixes and edited flashcards for this session are lost.", "Reprocess"))) return;
+        act(async () => { await api("/sessions/" + id + "/process?redo=true&clean=" + (localStorage.getItem("boses_clean") || "light"), { method: "POST" }); render(); }); } }, "↻ Reprocess this recording"),
+        h("button", { class: "small", onclick: async () => {
+          if (!(await ask("Rewrite the overview, keywords and flashcards from the transcript as it is now? Edited flashcards for this session are replaced. The audio is not processed again.", "Rewrite"))) return;
+          act(async () => { await api("/sessions/" + id + "/notes", { method: "POST" }); render(); }); } }, "✎ Rewrite summary & flashcards")));
       if (s.corrections) wrap.append(h("div", { class: "mut", style: "margin-top:6px" }, s.corrections + " word(s) corrected by the teacher."));
       if (isStaff) wrap.append(spellingPanel(s, render));
       for (const sm of s.summaries) {

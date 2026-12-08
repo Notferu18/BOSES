@@ -1,9 +1,0 @@
-fastapi
-uvicorn[standard]
-python-multipart
-sqlalchemy
-pymysql
-cryptography
-pyjwt
-requests
-wordfreq

@@ -177,3 +177,11 @@
 
 .prog{margin:12px 0}.prog .bar{height:16px;border:3px solid var(--ink);background:#fff;margin:8px 0}.prog .bar i{display:block;height:100%;background:var(--sky);transition:width .6s}
 .bell .dot{width:auto;height:auto;min-width:16px;line-height:12px;font-size:10px;font-weight:700;text-align:center;padding:0 3px;border-radius:9px;color:#fff;top:0;right:0}
+
+/* Long unbroken text must never stretch the page: the header and sidebar always span the full window */
+html, body { max-width:100%; overflow-x:clip; }
+header.top { width:100%; left:0; right:0; }
+main, main.content, main > *, .card, .seg, .hero, .sect, .clause, td, th, .popitem, .dlg { min-width:0; overflow-wrap:anywhere; word-break:normal; }
+td, th { overflow-wrap:anywhere; }
+table { max-width:100%; }
+.table-wrap, .card:has(> table) { overflow-x:auto; }

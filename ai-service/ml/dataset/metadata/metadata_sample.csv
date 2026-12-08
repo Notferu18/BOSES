@@ -1,2 +1,0 @@
-utterance_id,audio_path,transcript,language_tags,contains_code_switching,speaker_role,session_code,split,transcript_verified,consent_record_code
-UTT-0001,dataset/processed/test_audio_16k.wav,"Good morning class. Today we will discuss database management. Ang atong topic karon kay about sa database normalization.",English;Bisaya,true,Teacher,SESSION-SELFTEST,test,true,SELF-TEST
