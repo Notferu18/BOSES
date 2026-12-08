@@ -91,3 +91,10 @@ LLM_MODE = os.environ.get("BOSES_LLM", "auto").lower()
 LLM_URL = os.environ.get("BOSES_LLM_URL", "http://127.0.0.1:11434").rstrip("/")
 LLM_MODEL = os.environ.get("BOSES_LLM_MODEL", "gemma3:4b")
 LLM_TIMEOUT = int(os.environ.get("BOSES_LLM_TIMEOUT", "600"))
+
+# Router engine (BOSES_ASR_ENGINE=router): the main Whisper model (BOSES_WHISPER_MODEL) transcribes everything, then a Cebuano
+# model re-reads only the pieces that sound Bisaya. Models load one at a time, so a 6 GB GPU is enough.
+#   BOSES_CEB_ENGINE=ctc      -> the CTC model in BOSES_CEB_MODEL (your friend's final-model-v2)
+#   BOSES_CEB_ENGINE=whisper  -> a Whisper-style Cebuano model, e.g. BOSES_CEB_WHISPER_MODEL=BuzzASR/cebuano
+CEB_ENGINE = os.environ.get("BOSES_CEB_ENGINE", "ctc").lower()
+CEB_WHISPER_MODEL = os.environ.get("BOSES_CEB_WHISPER_MODEL", "BuzzASR/cebuano")

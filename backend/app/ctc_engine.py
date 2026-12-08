@@ -58,3 +58,15 @@ def transcribe_chunk(chunk, sr, model_dir: str) -> str:
         logits = model(torch.from_numpy(x)[None].to(dev)).logits[0]
     ids = logits.argmax(-1).tolist()
     return tidy(ctc_greedy(ids, id2tok, pad))
+
+
+def unload():
+    """Free the model (and GPU memory) after a recording."""
+    _cache.clear()
+    try:
+        import gc, torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
