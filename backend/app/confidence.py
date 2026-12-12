@@ -136,3 +136,46 @@ def ai_options(word, before, line, after, hints, llm_mod):
             seen.add(norm(o))
             clean.append(o)
     return clean[:3]
+
+
+def _key(x: str) -> str:
+    return re.sub(r"[^\w'’\-]", "", x).lower()
+
+
+def drop_unsure_runs(text: str, words, below: float, min_run: int):
+    """Remove stretches of at least `min_run` words in a row that the engine was unsure about (all below `below`).
+    Over murmur or noise Whisper tends to invent whole fluent sentences ("tension in the stomach...") that nobody said;
+    those come out as long low-confidence runs, while real speech is mostly confident. Short unsure stretches stay
+    (the teacher sees them in Needs review). Tokens without a score (digits) inside a stretch go with it.
+    Returns (text, words) with the matching confidence words removed too."""
+    if not words or not text or min_run < 1:
+        return text, words
+    toks = text.split()
+    tok_word = [None] * len(toks)                       # token index -> index in words
+    sm = difflib.SequenceMatcher(None, [_key(x) for x in toks], [_key(w) for w, _ in words], autojunk=False)
+    for b in sm.get_matching_blocks():
+        for j in range(b.size):
+            tok_word[b.a + j] = b.b + j
+    conf = [None if k is None else words[k][1] for k in tok_word]
+    drop, i, n = [False] * len(toks), 0, len(toks)
+    while i < n:
+        if conf[i] is not None and conf[i] < below:
+            j, scored = i, 0
+            while j < n and (conf[j] is None or conf[j] < below):
+                scored += conf[j] is not None
+                j += 1
+            while j > i and conf[j - 1] is None:        # unscored tokens after the stretch are not part of it
+                j -= 1
+            if scored >= min_run:
+                drop[i:j] = [True] * (j - i)
+            i = max(j, i + 1)
+        else:
+            i += 1
+    if not any(drop):
+        return text, words
+    gone = {tok_word[x] for x in range(n) if drop[x] and tok_word[x] is not None}
+    out = " ".join(tk for tk, d in zip(toks, drop) if not d).strip()
+    if out[:1].islower():
+        out = out[0].upper() + out[1:]
+    return out, [w for k, w in enumerate(words) if k not in gone]
+

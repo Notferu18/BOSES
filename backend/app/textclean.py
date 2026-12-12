@@ -57,6 +57,12 @@ def is_hallucination(text: str) -> bool:
     return any(h in t for h in _HALLU)
 
 
+def drop_hallucinated_sentences(text: str) -> str:
+    """Remove only the sentences that contain a known Whisper filler ("thanks for watching"...), keep the real speech."""
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    return " ".join(p for p in parts if not is_hallucination(p)).strip()
+
+
 def words(text: str):
     return _WORD.findall(text)
 
@@ -71,7 +77,8 @@ def clean_segment(text: str):
     if looped:
         flags.add("loop")
     if is_hallucination(t):
-        return "", flags | {"hallucination"}
+        flags.add("hallucination")
+        t = drop_hallucinated_sentences(t)
     w = words(t)
     if not w:
         return "", flags
@@ -79,3 +86,15 @@ def clean_segment(text: str):
         flags.add("repetitive")
         return "", flags
     return t, flags
+
+
+def looks_gibberish(text: str) -> bool:
+    """A character-level model (the Cebuano CTC model) sometimes outputs one long run of letters with no spaces
+    ("Abediniadidaouerdolodloilioia...") when it cannot follow the audio. Such a 'word' is long and full of vowel runs
+    (aoue, oooio); real long words (characterization, mag-compile) are not. Gibberish if those words hold most letters."""
+    w = [x.replace("-", "") for x in re.findall(r"[A-Za-zÀ-ɏÑñ'’\-]+", text)]
+    total = sum(len(x) for x in w)
+    if not total:
+        return False
+    bad = sum(len(x) for x in w if len(x) >= 25 or (len(x) >= 12 and re.search(r"[aeiou]{3}", x.lower())))
+    return bad / total >= 0.5

@@ -6,14 +6,16 @@ import json
 import math
 import shutil
 import subprocess
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import language_id as langid
 from . import autofix, nlp, notes as notes_mod
 from . import speakers
-from .config import (ASR_ENGINE, CEB_ENGINE, CEB_MODEL_DIR, CEB_WHISPER_MODEL, CLEAN_AUDIO, FAKE_AI, PROCESSED_DIR, STORAGE_DIR, WHISPER_MODEL)
-from .textclean import clean_segment, compression_ratio
+from .config import (ASR_ENGINE, CEB_ENGINE, CEB_MODEL_DIR, CEB_WHISPER_MODEL, CLEAN_AUDIO, DROP_UNSURE, FAKE_AI, PROCESSED_DIR,
+                     STORAGE_DIR, UNSURE_BELOW, UNSURE_RUN, WHISPER_MODEL)
+from .textclean import clean_segment, compression_ratio, looks_gibberish
 from .db import SessionLocal
 from .notify import admin_ids, notify
 from .models import (Enrollment, ClassSession, Flashcard, FlashcardDeck, FlashcardProgress, Keyword, SegmentConfidence, Summary, TeacherVoice, TranscriptSegment, WordFix)
@@ -26,6 +28,14 @@ PROGRESS = {}  # session id -> (percent, stage); in memory, only used while a se
 
 RUNNING = set()     # session ids this server is working on right now
 CANCELLED = set()   # session ids the user asked to stop
+_GPU = threading.Lock()   # one job at a time: two speech models do not fit on the GPU together, and one job's
+                          # free_models() would unload the models the other job is still using
+
+
+def _wait_turn(sid):
+    """Queue behind any job already using the GPU. Still cancellable while waiting."""
+    while not _GPU.acquire(timeout=2):
+        _prog(sid, 1, "Waiting for another recording to finish")
 
 
 class Cancelled(Exception):
@@ -227,8 +237,9 @@ def _ceb_share(text):
 
 def pick_text(wh, ce):
     """Hybrid choice for one window. Whisper is better for English and punctuation, the Cebuano model for Bisaya.
-    CTC text wins when Whisper found nothing or when the window sounds Bisaya and the CTC text reads more Bisaya."""
-    if not ce:
+    CTC text wins when Whisper found nothing or when the window sounds Bisaya and the CTC text reads more Bisaya.
+    CTC text that is gibberish (one long run of letters) never wins: an empty window is better than invented letters."""
+    if not ce or looks_gibberish(ce):
         return wh
     if not wh:
         return ce
@@ -246,6 +257,15 @@ def _flag_for_cebuano(wh, loop):
         return True
     _, eng = _ceb_share(wh)
     return eng < 70
+
+
+def _trim_unsure(text, ex):
+    """Remove long low-confidence runs (invented text) from the chosen text and its confidence words."""
+    if not DROP_UNSURE or not text or not ex.get("words"):
+        return text, ex
+    from .confidence import drop_unsure_runs
+    new, words = drop_unsure_runs(text, ex["words"], UNSURE_BELOW, UNSURE_RUN)
+    return new, dict(ex, words=words)
 
 
 def _extra(text, wh, wh_w, ce, ce_w):
@@ -303,10 +323,13 @@ def _transcribe_router(y, sr, sid):
         wh, loop, wh_w = first[i]
         ce = second.get(i, "")
         text = pick_text(wh, ce)
+        ex = _extra(text, wh, wh_w, ce, second_w.get(i, []))
+        was_wh = text == wh
+        text, ex = _trim_unsure(text, ex)
         if text:
-            if loop and text == wh:
+            if loop and was_wh:
                 shaky.add(len(segs))
-            extra[len(segs)] = _extra(text, wh, wh_w, ce, second_w.get(i, []))
+            extra[len(segs)] = ex
             segs.append((a / sr, b / sr, text))
     return segs, len(y) / sr, shaky, extra
 
@@ -354,10 +377,13 @@ def transcribe(wav_path: str, sid=None):
             raw, ce_w = ctc_engine.transcribe_chunk(chunk, sr, CEB_MODEL_DIR, with_conf=True)
             ce, _ = clean_segment(raw)
         text = pick_text(wh, ce) if engine == "hybrid" else (ce if engine == "ceb" else wh)
+        ex = _extra(text, wh, wh_w, ce, ce_w)
+        was_wh = text == wh
+        text, ex = _trim_unsure(text, ex)
         if text:
-            if loop and text == wh:
+            if loop and was_wh:
                 shaky.add(len(segs))
-            extra[len(segs)] = _extra(text, wh, wh_w, ce, ce_w)
+            extra[len(segs)] = ex
             segs.append((a / sr, b / sr, text))
     return segs, duration, shaky, extra
 
@@ -365,11 +391,14 @@ def transcribe(wav_path: str, sid=None):
 def run(session_id: int, clean: str | None = None):
     RUNNING.add(session_id)
     db = SessionLocal()
+    turn = False
     try:
         s = db.get(ClassSession, session_id)
         if s is None:
             return
         try:
+            _wait_turn(s.id)
+            turn = True
             _prog(s.id, 5, "Preparing the audio")
             dst = str(PROCESSED_DIR / f"{s.id}_16k.wav")
             if not s.raw_path:
@@ -439,11 +468,16 @@ def run(session_id: int, clean: str | None = None):
             if s is not None:
                 s.status, s.error = "failed", "Cancelled. Press Retry processing to start again."
         except Exception as e:  # keep the message short and free of transcript text
-            s.status = "failed"
-            s.error = _short_error(e, session_id)
-            notify(db, [s.teacher_id] + admin_ids(db), "failed", f"“{s.title}” failed to process", f"session:{s.id}")
+            msg = _short_error(e, session_id)
+            db.rollback()       # after a database error Postgres refuses every command until the transaction is undone;
+            s = db.get(ClassSession, session_id)   # without this the session stayed on "processing" forever
+            if s is not None:
+                s.status, s.error = "failed", msg
+                notify(db, [s.teacher_id] + admin_ids(db), "failed", f"“{s.title}” failed to process", f"session:{s.id}")
         db.commit()
     finally:
+        if turn:
+            _GPU.release()
         PROGRESS.pop(session_id, None)
         RUNNING.discard(session_id)
         CANCELLED.discard(session_id)
@@ -473,11 +507,14 @@ def regen_notes(session_id: int, part: str = "all"):
     """Rewrite the summary side and/or the flashcards from the transcript as it is now (after the teacher's edits). No audio work."""
     RUNNING.add(session_id)
     db = SessionLocal()
+    turn = False
     try:
         s = db.get(ClassSession, session_id)
         if s is None:
             return
         try:
+            _wait_turn(s.id)
+            turn = True
             _prog(s.id, 10, "Reading the transcript")
             full = notes_mod.usable_text([x.text for x in sorted(s.segments, key=lambda x: x.start_time)])
             full = apply_fixes(full, db.query(WordFix).filter(WordFix.session_id == s.id).all())
@@ -507,6 +544,8 @@ def regen_notes(session_id: int, part: str = "all"):
                 s.status, s.error = "completed", "Could not rewrite the notes: " + str(e)[:200]
         db.commit()
     finally:
+        if turn:
+            _GPU.release()
         PROGRESS.pop(session_id, None)
         RUNNING.discard(session_id)
         CANCELLED.discard(session_id)

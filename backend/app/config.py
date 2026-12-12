@@ -86,6 +86,10 @@ CODE_MINUTES = 15
 
 # Noise cleanup applied to the audio that goes to Whisper: off | light | strong (teachers can also pick per recording)
 CLEAN_AUDIO = os.environ.get("BOSES_CLEAN_AUDIO", "light").lower()
+# Drop long runs of words the speech engine was unsure about (text it invented over murmur/noise). 0 turns it off.
+DROP_UNSURE = os.environ.get("BOSES_DROP_UNSURE", "1") == "1"
+UNSURE_BELOW = float(os.environ.get("BOSES_UNSURE_BELOW", "0.4"))
+UNSURE_RUN = int(os.environ.get("BOSES_UNSURE_RUN", "4"))
 
 # Speech engine: whisper (default) | ceb (only the Cebuano CTC model) | hybrid (Whisper + Cebuano model, picked per 30 s window)
 ASR_ENGINE = os.environ.get("BOSES_ASR_ENGINE", "whisper").lower()
