@@ -93,9 +93,20 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--session", type=int, help="BOSES session id (reads its segments from the database)")
     ap.add_argument("--hyp", help="or a CSV with the same columns instead of --session")
-    ap.add_argument("--ref", required=True)
+    ap.add_argument("--ref")
     ap.add_argument("--collar", type=float, default=0.25)
+    ap.add_argument("--export-draft", metavar="FILE", help="write BOSES's current segments to FILE as a starting point; correct it by ear, then run again with --ref")
     a = ap.parse_args()
+    if a.export_draft:
+        rows = load_hyp(a.session)
+        with open(a.export_draft, "w", newline="", encoding="utf-8") as f:
+            f.write("start,end,speaker\n")
+            for s, e, spk in rows:
+                f.write(f"{s:.1f},{e:.1f},{spk}\n")
+        print(f"Wrote {len(rows)} rows to {a.export_draft}. Listen to the audio, fix every wrong speaker and time, delete Unlabeled rows you can't judge, then run with --ref.")
+        sys.exit(0)
+    if not a.ref:
+        ap.error("--ref is required")
     hyp = load_hyp(a.session) if a.session else load_ref(a.hyp)
     r = der(load_ref(a.ref), hyp, a.collar)
     for k, v in r.items():

@@ -68,7 +68,32 @@
   .side { width:212px; flex:none; border-right:3px solid var(--ink); padding:12px 10px; background:var(--bg); position:sticky; top:57px; height:calc(100vh - 57px); overflow:auto; display:flex; flex-direction:column; }
   .side button { display:flex; align-items:center; gap:10px; width:100%; margin:0 0 6px; padding:9px 12px; text-align:left; box-shadow:none; background:#fff; font:600 13px var(--head); }
   .side button:hover { background:var(--lime); transform:none; box-shadow:none; }
-  .side button.on { background:var(--sky); color:var(--navy); box-shadow:3px 3px 0 var(--ink); }
+  .side button.on { background:#FFD84D; color:var(--ink); box-shadow:3px 3px 0 var(--ink), 0 0 12px 2px rgba(255,216,77,.75); }
+  .sumtabs { display:flex; margin:14px 0 4px; } .sumtabs button { margin:0; padding:9px 18px; background:#fff; box-shadow:none; border-right:0; font:700 13px var(--head); color:#666; }
+  .sumtabs button:last-child { border-right:3px solid var(--ink); } .sumtabs button.on { background:var(--sky); color:var(--ink); }
+  .mono-note { font:11px var(--mono); text-transform:uppercase; letter-spacing:.05em; color:#888; margin:10px 0 6px; }
+  .scard { background:#fff; border:3px solid var(--ink); box-shadow:3px 3px 0 var(--ink); padding:14px 18px; margin:10px 0; cursor:pointer; position:relative; }
+  .sscore { text-align:center; flex:none; } .sscore b { display:block; font:600 16px var(--mono); color:var(--navy); } .sscore small { font:8px var(--mono); color:#aaa; letter-spacing:.06em; }
+  .sbar { height:6px; background:#eee; border:1.5px solid var(--ink); margin-top:8px; } .sbar i { display:block; height:100%; background:var(--navy); }
+  .why { background:var(--lime); border-top:3px solid var(--ink); margin:12px -18px -14px; padding:12px 18px; font-size:13px; line-height:1.6; }
+  .tagpill { background:var(--navy); color:#fffdf5; border:1.5px solid var(--ink); border-radius:999px; padding:2px 9px; font:600 9px var(--mono); letter-spacing:.06em; }
+  .chipnote { display:inline-block; border:2px solid #ccc; border-radius:999px; padding:4px 14px; background:#f5f5f5; font:10px var(--mono); color:#777; margin-top:6px; }
+  .kwwrap { position:relative; display:inline; } .kw { background:var(--lime); border-bottom:2px solid var(--ink); cursor:pointer; padding:0 2px; }
+  .kwpop { position:absolute; top:100%; left:0; z-index:20; width:270px; background:#fff; border:3px solid var(--ink); box-shadow:4px 4px 0 var(--ink); padding:12px 14px; margin-top:4px; display:block; font-weight:400; text-align:left; }
+  .kwpop.hidden { display:none; } .kwt { display:block; font:700 13px var(--head); margin-bottom:6px; } .kwd { display:block; font-size:12px; color:#444; line-height:1.5; margin-bottom:8px; }
+  .kwm { display:block; font:10px var(--mono); text-transform:uppercase; letter-spacing:.05em; color:#888; margin-bottom:4px; }
+  .kwts { margin:0 4px 3px 0; padding:1px 7px; font:10px var(--mono); background:var(--bg); border:1.5px solid var(--ink); box-shadow:none; } .kwts:disabled { opacity:.5; }
+  .kwx { display:block; text-align:right; font:10px var(--mono); color:#aaa; cursor:pointer; margin-top:8px; }
+  .lowc { background:#FFE680; border-bottom:2px dashed #b58900; cursor:pointer; padding:0 2px; } .lowc.flash { outline:3px solid #FFD84D; }
+  .wpop { position:absolute; top:100%; left:0; z-index:30; width:300px; background:#fff; border:3px solid var(--ink); box-shadow:4px 4px 0 var(--ink); padding:12px 14px; margin-top:4px; font-weight:400; text-align:left; white-space:normal; }
+  .wpop.hidden { display:none; } .wopts { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .wopt { margin:0; padding:5px 10px; text-align:left; background:var(--bg); border:2px solid var(--ink); box-shadow:none; cursor:pointer; } .wopt small { display:block; font:9px var(--mono); color:#777; text-transform:uppercase; }
+  .seg.flash { outline:3px solid #FFD84D; background:#fff8dc; }
+  .stabs { display:flex; gap:6px; margin:12px 0 6px; overflow-x:auto; border-bottom:3px solid var(--ink); scrollbar-width:thin; }
+  .stabs button { flex:none; display:flex; flex-direction:column; align-items:flex-start; gap:2px; margin:0; padding:6px 12px; background:#fff; box-shadow:none; border-bottom:0; font:600 13px var(--head); max-width:240px; }
+  .stabs button small { font:10px var(--mono); text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+  .stabs button span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+  .stabs button.on { background:#FFD84D; box-shadow:none; }
   .side .ic { width:16px; text-align:center; flex:none; }
   .side .ver { margin-top:auto; padding:14px 4px 2px; font:9px/1.7 var(--mono); text-transform:uppercase; letter-spacing:.08em; color:#999; }
   .rel { position:relative; }

@@ -46,7 +46,7 @@ def keywords(text: str, n: int = 8):
     YAKE: a LOWER score means a MORE relevant keyword. Falls back to the simple
     counter if yake is not installed."""
     try:
-        import yake
+        import yake  # pyright: ignore[reportMissingImports]  (optional dependency)
     except ImportError:
         return keywords_placeholder(text, n), True
     if len(text.split()) < 5:

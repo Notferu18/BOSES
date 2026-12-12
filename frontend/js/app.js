@@ -182,7 +182,7 @@ function headerBar() {
     if (!n.read) api("/notifications/read", { method: "POST", json: { ids: [n.id] } }).then(() => loadNotes());
     if (!n.link) return;
     const [k, v] = n.link.split(":");
-    if (k === "session") { try { showSession(+v); } catch (_) {} } else if (k === "nav") go(v);
+    if (k === "session") { try { openSession(+v, user.role === "student" ? "summary" : "transcript"); } catch (_) {} } else if (k === "nav") go(v);
   }
   function drawNotes() {
     clear(nbox);
@@ -232,7 +232,7 @@ async function sessionList(kind) {
         const label = kind === "flashcards" ? "Open flashcards" + (s.flashcard_count ? " (" + s.flashcard_count + ")" : "") : kind === "summary" ? "Open summary" : "Open transcript";
         t.append(h("tr", {}, h("td", {}, h("b", {}, s.title)), h("td", { class: "mut" }, s.class_name), h("td", { class: "mut" }, when(s.created_at)),
           h("td", {}, s.duration_sec ? fmt(s.duration_sec) : "-"), h("td", {}, user.role === "student" ? "" : badge(s.status)),
-          h("td", {}, h("button", { class: "small blue", onclick: () => showSession(s.id, () => go(current), kind) }, label))));
+          h("td", {}, h("button", { class: "small blue", onclick: () => openSession(s.id, kind) }, label))));
       }
       box.append(t);
     }
@@ -259,7 +259,7 @@ async function teacherDash() {
     if (!ss.length) recent.append(h("div", { class: "card" }, empty("No recordings yet.")));
     ss.slice(0, 5).forEach(s => recent.append(h("div", { class: "card row sesrow" }, h("span", { class: "mut" }, "#" + String(s.id).padStart(3, "0")),
       h("div", { class: "grow" }, h("b", {}, s.title), h("div", { class: "mut" }, s.class_name + " · " + when(s.created_at) + (s.duration_sec ? " · " + fmt(s.duration_sec) : ""))),
-      badge(s.status), h("button", { class: "small blue", onclick: () => showSession(s.id, () => go("dash")) }, "View →"))));
+      badge(s.status), h("button", { class: "small blue", onclick: () => openSession(s.id, user.role === "student" ? "summary" : "transcript") }, "View →"))));
     page(head, h("div", { class: "stats" }, stat(week, "Sessions This Week", "last 7 days"), stat(avg, "Avg. Session Length", "across all sessions"), stat(waiting, "Waiting To Process", "need your attention")),
       ...codes, recent);
   } catch (e) { page(h("div", { class: "err" }, e.message)); }
@@ -354,9 +354,9 @@ async function studentDash() {
     if (!ss.length) recent.append(h("div", { class: "card" }, empty("No lessons yet. They appear here once your teacher shares them.")));
     ss.slice(0, 5).forEach((s, i) => recent.append(h("div", { class: "card" }, h("div", { class: "row" }, h("b", {}, s.title), i === 0 && Date.now() - new Date(s.created_at) < 7 * 864e5 ? h("span", { class: "badge s-completed" }, "NEW") : null),
       h("div", { class: "mut", style: "margin:2px 0 8px" }, s.class_name + " · " + when(s.created_at)),
-      h("div", { class: "row" }, cfg.student_transcript ? h("button", { class: "small blue", onclick: () => showSession(s.id, () => go("dash"), "transcript") }, "Transcript →") : null,
-        h("button", { class: "small blue", onclick: () => showSession(s.id, () => go("dash"), "summary") }, "Summary →"),
-        h("button", { class: "small blue", disabled: !s.flashcard_count, onclick: () => showSession(s.id, () => go("dash"), "flashcards") }, "Flashcards →")))));
+      h("div", { class: "row" }, cfg.student_transcript ? h("button", { class: "small blue", onclick: () => openSession(s.id, "transcript") }, "Transcript →") : null,
+        h("button", { class: "small blue", onclick: () => openSession(s.id, "summary") }, "Summary →"),
+        h("button", { class: "small blue", disabled: !s.flashcard_count, onclick: () => openSession(s.id, "flashcards") }, "Flashcards →")))));
     page(head, h("div", { class: "stats" }, stat(ss.length, "Sessions Available", "this semester"), stat(cs.length, "Classes Joined", ""), stat(week, "New This Week", "last 7 days", "var(--coral)")),
       h("div", { class: "card" }, h("h2", {}, "Join a class"), h("div", { class: "row" }, h("div", { class: "grow" }, code), h("button", { class: "primary", onclick: join, style: "margin-bottom:10px" }, "Join")), msg), recent);
   } catch (e) { page(h("div", { class: "err" }, e.message)); }
@@ -375,7 +375,7 @@ async function studentSessions() {
         h("div", { class: "mut", style: "margin-bottom:8px" }, (c.subject || "") + " Teacher: " + c.teacher_name));
       if (!mine.length) box.append(empty("No lessons are available yet."));
       else { const t = h("table", {}, th2("Lesson", "Date", "Length"));
-        for (const s of mine) t.append(h("tr", { class: "click", onclick: () => showSession(s.id, studentSessions) }, h("td", {}, s.title), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, fmt(s.duration_sec))));
+        for (const s of mine) t.append(h("tr", { class: "click", onclick: () => openSession(s.id, "summary") }, h("td", {}, s.title), h("td", { class: "mut" }, when(s.created_at)), h("td", {}, fmt(s.duration_sec))));
         box.append(t); }
       out.push(box);
     }
@@ -552,6 +552,22 @@ function voiceCard() {
     box.append(h("p", { class: "mut", style: "margin:6px 0" }, "BOSES uses this to tell your voice from your students' in transcripts. Only a numeric voice profile is kept; the recording is deleted right after. You can remove it any time."));
     if (!v.service_on) { box.append(h("div", { class: "mut" }, "Speaker labeling is turned off on this server for now.")); return; }
     box.append(h("p", {}, READ), h("div", { class: "row" }, start, stop, timer));
+    const up = h("details", { style: "margin:8px 0" }, h("summary", { style: "cursor:pointer" }, "Or upload a recording of the teacher's voice"));
+    const f = h("input", { type: "file", accept: "audio/*,video/mp4" });
+    const st = h("input", { type: "number", min: "0", value: "0", step: "1", style: "width:90px" });
+    const ln = h("input", { type: "number", min: "15", max: "120", value: "40", step: "5", style: "width:90px" });
+    const ok = h("input", { type: "checkbox" });
+    const go = h("button", { class: "primary", onclick: async () => {
+      if (!f.files[0]) { status.textContent = "Choose an audio file first."; return; }
+      if (!ok.checked) { status.textContent = "Tick the consent box first."; return; }
+      status.textContent = "Uploading..."; status.className = "mut";
+      const fd = new FormData(); fd.append("file", f.files[0]); fd.append("start", st.value || "0"); fd.append("seconds", ln.value || "40"); fd.append("consent", "true");
+      try { await api("/me/voice", { method: "POST", body: fd }); load(); } catch (e) { status.textContent = e.message; status.className = "err"; }
+    } }, "Upload and use as voice profile");
+    up.append(h("p", { class: "mut", style: "margin:6px 0" }, "Pick a clip where ONLY this teacher is talking (no students, no other voices), recorded with the same mic and room as the classes. Set where the clip starts and how many seconds to use (15-120). The file is deleted right after the voice profile is made."),
+      h("div", { class: "row" }, f), h("div", { class: "row", style: "margin-top:6px" }, h("span", {}, "Start at (seconds)"), st, h("span", {}, "Use (seconds)"), ln),
+      h("label", { class: "row", style: "margin:8px 0;gap:6px" }, ok, h("span", {}, "The teacher whose voice this is agreed to this (RA 10173).")), go);
+    box.append(up);
     if (v.enrolled) box.append(h("p", {}, h("button", { class: "danger", onclick: () => act(async () => { await api("/me/voice", { method: "DELETE" }); load(); }) }, "Remove my voice profile")));
     box.append(status);
     start.onclick = async () => {
@@ -685,9 +701,65 @@ function recorderCard(classId, onSaved) {
 
 /* ======================= SESSION DETAIL (all roles) ======================= */
 /* ======================= SESSION DETAIL (all roles) ======================= */
-async function showSession(id, back, focus) {
+let pendingSeek = null, sumTab = "extractive";
+
+/* A key term inside a sentence: click it for the definition from the lesson and every time it was said. */
+function kwNodes(text, ex, sid, canSeek) {
+  const terms = ex && ex.terms ? Object.keys(ex.terms).filter(Boolean).sort((a, b) => b.length - a.length) : [];
+  if (!terms.length) return [text];
+  const re = new RegExp("(?<![\\p{L}])(" + terms.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")(?![\\p{L}])", "giu");
+  const out = []; let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const key = terms.find(x => x.toLowerCase() === m[0].toLowerCase());
+    out.push(termSpan(m[0], ex.terms[key], key, sid, canSeek));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+function termSpan(label, info, key, sid, canSeek) {
+  const pop = h("span", { class: "kwpop hidden" });
+  const sp = h("span", { class: "kwwrap" });
+  const tag = h("span", { class: "kw", onclick: ev => { ev.stopPropagation(); document.querySelectorAll(".kwpop").forEach(x => x !== pop && x.classList.add("hidden")); pop.classList.toggle("hidden"); } }, label);
+  pop.append(h("b", { class: "kwt" }, key),
+    h("span", { class: "kwd" }, info && info.definition ? "From the lesson: " + info.definition : "No sentence in the lesson explains this term on its own."));
+  if (info && info.secs && info.secs.length) {
+    pop.append(h("span", { class: "kwm" }, "Appears at:"),
+      h("span", {}, info.secs.map(s => h("button", { class: "kwts", disabled: !canSeek, onclick: ev => { ev.stopPropagation(); pendingSeek = s; openSession(sid, "transcript"); } }, fmt(s)))));
+  }
+  pop.append(h("span", { class: "kwx", onclick: ev => { ev.stopPropagation(); pop.classList.add("hidden"); } }, "[close]"));
+  sp.append(tag, pop);
+  return sp;
+}
+document.addEventListener("click", () => document.querySelectorAll(".kwpop,.wpop").forEach(x => x.classList.add("hidden")));
+
+const MODE_KEY = { transcript: "transcripts", summary: "summaries", flashcards: "flashcards" };
+function highlight(key) {
+  current = key;
+  document.querySelectorAll(".side button").forEach(b => b.classList.toggle("on", b.dataset.k === key));
+}
+/* Open one session on the tab that owns the job: Transcripts, Summaries or Flashcards. The sidebar follows. */
+function openSession(id, mode) {
+  const key = MODE_KEY[mode] || "sessions";
+  highlight(key);
+  showSession(id, () => navList.some(n => n[0] === key) ? go(key) : go(user.role === "admin" ? "audio" : "dash"), mode);
+}
+
+async function sessionTabs(box, id, mode) {
+  try {
+    const all = (await api("/sessions")).filter(x => x.status === "completed" || x.id === id);
+    all.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    box.append(...all.slice(0, 8).map(x => h("button", { class: x.id === id ? "on" : "", onclick: () => x.id !== id && openSession(x.id, mode) },
+      h("small", {}, when(x.created_at)), h("span", {}, x.title))));
+  } catch (_) {}
+}
+
+async function showSession(id, back, mode) {
   const wrap = h("div", { class: "card" }, "Loading...");
-  page(h("div", {}, h("button", { onclick: back }, "< Back")), wrap);
+  const tabs = h("div", { class: "stabs" });
+  page(h("div", {}, h("button", { onclick: back }, "< Back")), tabs, wrap);
+  if (mode) sessionTabs(tabs, id, mode);
   const isStaff = user.role !== "student";
 
   async function render() {
@@ -715,7 +787,13 @@ async function showSession(id, back, focus) {
           act(async () => { await api("/sessions/" + id + "/cancel", { method: "POST" }); render(); }); } }, "Cancel processing")) : null));
       clearInterval(pollTimer); pollTimer = setInterval(render, 2500);
     } else clearInterval(pollTimer);
-    if (s.status === "completed") {
+    if (s.status === "completed" && !mode) {
+      wrap.append(h("p", { class: "mut", style: "margin-top:14px" }, "This recording is processed. Open it where you need it:"),
+        h("div", { class: "row" }, (isStaff || cfg.student_transcript) ? h("button", { class: "small blue", onclick: () => openSession(id, "transcript") }, "Transcript \u2192") : null,
+          h("button", { class: "small blue", onclick: () => openSession(id, "summary") }, "Summary \u2192"),
+          h("button", { class: "small blue", onclick: () => openSession(id, "flashcards") }, "Flashcards \u2192")));
+    }
+    if (s.status === "completed" && mode === "transcript") {
       const canToggle = !s.transcript_hidden && s.segments.length > 0;
       let trOpen = true;
       try { trOpen = localStorage.getItem("boses_tr_open") !== "0"; } catch (_) {}
@@ -724,33 +802,70 @@ async function showSession(id, back, focus) {
         trOpen = !trOpen; t.style.display = trOpen ? "" : "none"; tog.textContent = trOpen ? "\u25BE Hide" : "\u25B8 Show";
         try { localStorage.setItem("boses_tr_open", trOpen ? "1" : "0"); } catch (_) {} } }, trOpen ? "\u25BE Hide" : "\u25B8 Show") : null;
       wrap.append(h("h2", { id: "sec-transcript", style: "margin-top:16px" }, "Transcript ", tog,
+        s.reviewed && !isStaff ? h("span", { class: "badge" }, "checked by teacher") : null,
         s.transcript_hidden ? null : s.segments.some(x => x.speaker !== "Unlabeled") ? null : h("span", { class: "badge ph" }, "no speaker labels (teacher voice profile needed)")));
-      for (const x of s.segments) t.append(h("div", { class: "seg " + x.speaker }, h("div", { class: "meta" }, fmt(x.start), h("span", { class: "who" }, x.speaker)), h("div", {}, x.text), x.langs ? h("div", { class: "lg" }, langLine(x.langs)) : null));
+      if (isStaff && s.segments.length) wrap.append(reviewBanner(s, render)); if (!reviewMode) wrap.append(needsReview(s, render));
+      for (const x of s.segments) t.append(isStaff && reviewMode ? segEditor(x) : h("div", { class: "seg " + x.speaker, "data-start": x.start }, h("div", { class: "meta" }, fmt(x.start), h("span", { class: "who" }, x.speaker)), h("div", {}, ...(isStaff ? lineNodes(x, s, render) : [x.text])), x.langs ? h("div", { class: "lg" }, langLine(x.langs)) : null));
       wrap.append(s.transcript_hidden ? h("div", { class: "mut" }, "Your teacher shares the summary, keywords and flashcards. The full transcript is for the teacher only.") : s.segments.length ? t : h("div", { class: "mut" }, "No speech detected."));
       if (isStaff) wrap.append(h("div", { class: "row", style: "margin:6px 0 2px" }, h("button", { class: "small", onclick: async () => {
         if (!(await ask("Run this recording again? The transcript, summary, keywords and flashcards are replaced. Spelling fixes and edited flashcards for this session are lost.", "Reprocess"))) return;
         act(async () => { await api("/sessions/" + id + "/process?redo=true&clean=" + (localStorage.getItem("boses_clean") || "light"), { method: "POST" }); render(); }); } }, "↻ Reprocess this recording"),
-        h("button", { class: "small", onclick: async () => {
-          if (!(await ask("Rewrite the key sentences, overview and keywords from the transcript as it is now? Flashcards are not changed.", "Rewrite"))) return;
-          act(async () => { await api("/sessions/" + id + "/notes?part=summary", { method: "POST" }); render(); }); } }, "✎ Rewrite overview & keywords"),
-        h("button", { class: "small", onclick: async () => {
-          if (!(await ask("Rewrite the flashcards from the transcript as it is now? Edited cards for this session are replaced. The overview is not changed.", "Rewrite"))) return;
-          act(async () => { await api("/sessions/" + id + "/notes?part=cards", { method: "POST" }); render(); }); } }, "✎ Rewrite flashcards")));
+        ));
       if (s.corrections) wrap.append(h("div", { class: "mut", style: "margin-top:6px" }, s.corrections + " word(s) corrected by the teacher."));
-      if (isStaff) wrap.append(spellingPanel(s, render));
-      if (isStaff) wrap.append(whyPanel(s));
-      for (const sm of s.summaries) {
-        wrap.append(h("h2", { id: "sec-summary", style: "margin-top:18px" }, (sm.type === "extractive" ? "Key sentences" : "Overview"), sm.placeholder ? h("span", { class: "badge ph" }, "placeholder") : null));
-        for (const line of sm.content.split("\n").filter(Boolean)) wrap.append(h("div", {}, "- " + line));
+    }
+    if (s.status === "completed" && mode === "summary") {
+      if (isStaff) wrap.append(h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "small", onclick: async () => {
+        if (!(await ask("Rewrite the key sentences, overview and keywords from the transcript as it is now? Flashcards are not changed.", "Rewrite"))) return;
+        act(async () => { await api("/sessions/" + id + "/notes?part=summary", { method: "POST" }); render(); }); } }, "✎ Rewrite overview & keywords")));
+      let ex = null;
+      const wait = h("div", { class: "mut", style: "margin-top:12px" }, "Calculating SHAP importance...");
+      wrap.append(wait);
+      try { ex = await api("/sessions/" + id + "/explain"); } catch (_) {}
+      wait.remove();
+      const canSeek = isStaff || cfg.student_transcript;
+      const over = s.summaries.find(x => x.type !== "extractive");
+      const keyS = s.summaries.find(x => x.type === "extractive");
+      const tabsRow = h("div", { class: "sumtabs" }, [["extractive", "Extractive Summary"], ["abstractive", "Abstractive Summary"]].map(([k, l]) =>
+        h("button", { class: sumTab === k ? "on" : "", onclick: () => { sumTab = k; render(); } }, l)));
+      wrap.append(tabsRow);
+      if (s.keywords.length) wrap.append(h("div", { class: "row", style: "margin:12px 0 4px" }, s.keywords.map(k => {
+        const info = ex && ex.terms && ex.terms[k.keyword];
+        return info ? termSpan(k.keyword, info, k.keyword, id, canSeek) : h("span", { class: "badge" }, k.keyword); })));
+      if (sumTab === "extractive") {
+        wrap.append(h("p", { class: "mono-note" }, "Top sentences by SHAP importance \u00b7 highlighted terms are clickable"));
+        const items = ex && ex.sentences && ex.sentences.length ? ex.sentences
+          : (keyS ? keyS.content.split("\n").filter(Boolean).map(x => ({ text: x, score: null })) : []);
+        if (!items.length) wrap.append(h("div", { class: "mut" }, "No key sentences yet."));
+        items.forEach(x => {
+          const why = x.why ? h("div", { class: "why hidden" },
+            h("div", { class: "row" }, h("span", { class: "tagpill" }, "AI EXPLANATION"), h("span", { class: "mono-note", style: "margin:0" }, "SHAP \u00b7 machine-generated")),
+            h("p", { style: "margin:6px 0 0" }, x.why)) : null;
+          const card = h("div", { class: "scard", onclick: () => why && why.classList.toggle("hidden") },
+            h("div", { class: "row", style: "align-items:flex-start;flex-wrap:nowrap;gap:12px" },
+              x.score != null ? h("div", { class: "sscore" }, h("b", {}, x.score.toFixed(2)), h("small", {}, "SHAP")) : null,
+              h("div", { style: "flex:1" }, h("div", { onclick: ev => { if (ev.target.closest(".kwwrap")) ev.stopPropagation(); } }, ...kwNodes(x.text, ex, id, canSeek)),
+                x.score != null ? h("div", { class: "sbar" }, h("i", { style: "width:" + Math.round(x.score * 100) + "%" })) : null),
+              why ? h("span", { class: "mut" }, "\u25BE") : null), why);
+          wrap.append(card);
+        });
+        if (ex && ex.note) wrap.append(h("p", { class: "mono-note", style: "margin-top:10px" }, ex.note));
+      } else {
+        const lines = over ? over.content.split("\n").filter(Boolean) : [];
+        wrap.append(h("div", { class: "scard", style: "cursor:default" }, over && over.placeholder ? h("span", { class: "badge ph" }, "placeholder") : null,
+          h("p", { style: "margin:0;line-height:1.85" }, ...kwNodes(lines.join(" "), ex, id, canSeek))),
+          h("span", { class: "chipnote" }, "\u2139 SHAP explanation not available for abstractive summaries"));
       }
-      wrap.append(h("h2", { style: "margin-top:18px" }, "Keywords ", s.keywords.some(k => k.placeholder) ? h("span", { class: "badge ph" }, "placeholder") : null),
-        h("div", { class: "row" }, s.keywords.map(k => h("span", { class: "badge" }, k.keyword))));
+    }
+    if (s.status === "completed" && mode === "flashcards") {
+      if (isStaff) wrap.append(h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "small", onclick: async () => {
+        if (!(await ask("Rewrite the flashcards from the transcript as it is now? Edited cards for this session are replaced. The overview is not changed.", "Rewrite"))) return;
+        act(async () => { await api("/sessions/" + id + "/notes?part=cards", { method: "POST" }); render(); }); } }, "✎ Rewrite flashcards")));
       wrap.append(h("div", { class: "row", style: "margin-top:18px" }, h("h2", { id: "sec-flashcards", style: "margin:0" }, "Flashcards ", isStaff ? pill(s.deck_status) : null),
         user.role === "teacher" ? h("button", { class: "small blue", onclick: () => flashcardEdit(id) }, s.deck_status === "draft" ? "Review & edit deck" : "Edit deck") : null));
       if (isStaff && s.deck_status === "draft" && s.flashcards.length) wrap.append(h("div", { class: "mut" }, "Students cannot see this deck until the teacher publishes it."));
       for (const f of s.flashcards) wrap.append(h("div", { class: "card q" }, h("b", {}, "Q: " + f.question), h("div", {}, "A: " + f.answer)));
     }
-    if (isStaff && s.status !== "processing") {
+    if (isStaff && s.status !== "processing" && !mode) {
       const row = h("div", { class: "row", style: "margin-top:20px" });
       if (user.role === "admin") {
         if (s.has_audio) row.append(h("button", { onclick: () => act(() => downloadAudio(s)) }, "Download raw audio (" + mb(s.raw_bytes) + ")"));
@@ -762,10 +877,134 @@ async function showSession(id, back, focus) {
       wrap.append(row);
     }
   }
-  render().then(() => { if (focus) { const e = document.getElementById("sec-" + focus); if (e) e.scrollIntoView(); } });
+  render().then(() => {
+    if (pendingSeek == null || mode !== "transcript") return;
+    const segs = [...document.querySelectorAll(".seg[data-start]")];
+    let hit = null; for (const e of segs) if (+e.dataset.start <= pendingSeek) hit = e;
+    pendingSeek = null;
+    if (hit) { hit.scrollIntoView({ block: "center" }); hit.classList.add("flash"); setTimeout(() => hit.classList.remove("flash"), 2500); }
+  });
 }
 
 /* ---------- Bisaya spelling: fixed automatically, every change can be undone ---------- */
+let reviewMode = false;
+const CONF_LEVELS = { strict: [0.8, "Strict"], normal: [0.6, "Normal"], relaxed: [0.4, "Relaxed"] };
+let confLevel = "normal";
+try { confLevel = localStorage.getItem("boses_conf") || "normal"; } catch (_) {}
+const confMin = () => (CONF_LEVELS[confLevel] || CONF_LEVELS.normal)[0];
+const normW = w => (w || "").toLowerCase().replace(/[^a-z\u00f1]/g, "");
+const flaggedIn = x => (x.words || []).filter(([w, c]) => c < confMin());
+
+/* A transcript line where unsure words are highlighted. Click one to see what it might be. */
+function lineNodes(x, s, render) {
+  const fl = new Map(flaggedIn(x).map(([w, c]) => [normW(w), c]));
+  if (!fl.size) return [x.text];
+  const out = []; const re = /[A-Za-z\u00f1\u00d1]+(?:['\-][A-Za-z\u00f1\u00d1]+)*/g; let last = 0, m;
+  while ((m = re.exec(x.text))) {
+    const c = fl.get(normW(m[0]));
+    if (c === undefined) continue;
+    if (m.index > last) out.push(x.text.slice(last, m.index));
+    out.push(wordSpan(m[0], c, x, s, render));
+    last = m.index + m[0].length;
+  }
+  if (last < x.text.length) out.push(x.text.slice(last));
+  return out;
+}
+
+function wordSpan(word, conf, x, s, render) {
+  const pop = h("span", { class: "wpop hidden" });
+  const tag = h("span", { class: "lowc", title: "Not sure about this word (" + Math.round(conf * 100) + "% sure)" }, word);
+  let loaded = false;
+  const lines = s.segments.filter(q => new RegExp("(^|[^A-Za-z\u00f1])" + word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^A-Za-z\u00f1])", "i").test(q.text)).length;
+  const every = h("input", { type: "checkbox" });
+  const done = (action, rep) => act(async () => {
+    await api("/segments/" + x.id + "/word", { method: "POST", json: { word, action, replacement: rep || null, everywhere: every.checked } });
+    render();
+  });
+  const list = h("div", { class: "wopts" }, h("span", { class: "mut" }, "Looking..."));
+  const own = h("input", { type: "text", placeholder: "or type the right word", style: "width:100%;margin:6px 0" });
+  const aiBtn = h("button", { class: "small", onclick: async () => {
+    aiBtn.disabled = true; aiBtn.textContent = "Thinking...";
+    try { const r = await api("/segments/" + x.id + "/suggest?ai=true&word=" + encodeURIComponent(word)); fill(r); } catch (_) { list.append(h("div", { class: "mut" }, "The AI is not available.")); }
+    aiBtn.textContent = "Ask the AI again"; aiBtn.disabled = false; } }, "Ask the AI (uses the sentences around it)");
+  function fill(r) {
+    list.replaceChildren();
+    if (!r.options.length) list.append(h("div", { class: "mut" }, "No suggestions found."));
+    for (const o of r.options) list.append(h("button", { class: "wopt", onclick: () => done("accept", o.text) }, h("b", {}, o.text), h("small", {}, o.source)));
+    if (r.note) list.append(h("div", { class: "mut" }, r.note));
+  }
+  const load = async () => { if (loaded) return; loaded = true; try { fill(await api("/segments/" + x.id + "/suggest?word=" + encodeURIComponent(word))); } catch (_) { list.textContent = "Could not load suggestions."; } };
+  pop.append(h("b", { class: "kwt" }, "\u201c" + word + "\u201d"),
+    h("span", { class: "kwd" }, "The speech engine was " + Math.round(conf * 100) + "% sure of this word. Check what was said."),
+    list, aiBtn, own,
+    h("div", { class: "row", style: "gap:6px" },
+      h("button", { class: "small primary", onclick: () => own.value.trim() ? done("accept", own.value.trim()) : own.focus() }, "Use my word"),
+      h("button", { class: "small", onclick: () => done("keep") }, "It is correct")),
+    lines > 1 ? h("label", { class: "mut", style: "display:block;margin-top:8px" }, every, " Apply to all " + lines + " lines") : null,
+    h("span", { class: "kwx", onclick: ev => { ev.stopPropagation(); pop.classList.add("hidden"); } }, "[close]"));
+  pop.addEventListener("click", ev => ev.stopPropagation());
+  const sp = h("span", { class: "kwwrap" }, tag, pop);
+  tag.addEventListener("click", ev => {
+    ev.stopPropagation();
+    document.querySelectorAll(".wpop,.kwpop").forEach(e => e !== pop && e.classList.add("hidden"));
+    pop.classList.toggle("hidden"); if (!pop.classList.contains("hidden")) load(); });
+  return sp;
+}
+
+/* "14 words to check" with Previous / Next, and how strict the flagging is. */
+function needsReview(s, render) {
+  const n = s.segments.reduce((a, x) => a + flaggedIn(x).length, 0);
+  const sel = h("select", { onchange: () => { confLevel = sel.value; try { localStorage.setItem("boses_conf", confLevel); } catch (_) {} render(); } },
+    ...Object.entries(CONF_LEVELS).map(([k, v]) => h("option", { value: k, selected: k === confLevel }, v[1])));
+  let at = -1;
+  const go = d => {
+    const all = [...document.querySelectorAll(".lowc")]; if (!all.length) return;
+    at = (at + d + all.length) % all.length; const e = all[at];
+    e.scrollIntoView({ block: "center" }); e.classList.add("flash"); setTimeout(() => e.classList.remove("flash"), 1500); setTimeout(() => e.click(), 0);   // after this click has finished bubbling
+  };
+  const hasData = s.segments.some(x => x.words && x.words.length);
+  const box = h("div", { class: "card", style: "margin-top:10px;padding:10px 14px;background:#fffbea" });
+  if (!hasData) {
+    box.append(h("div", { class: "mut" }, "Needs review: this recording was made before word checking existed. Reprocess it to see which words the speech engine was unsure of."));
+    return box;
+  }
+  box.append(h("div", { class: "row" },
+    h("b", {}, n ? "\u26A0 " + n + " word" + (n === 1 ? "" : "s") + " to check" : "\u2713 No unsure words left"),
+    h("span", { class: "mut" }, "Highlighted in yellow. The AI only suggests; you decide."),
+    h("span", { class: "grow" }),
+    n ? h("button", { class: "small", onclick: () => go(-1) }, "\u25C0 Previous") : null,
+    n ? h("button", { class: "small primary", onclick: () => go(1) }, "Next \u25B6") : null,
+    h("span", { class: "mut" }, "Sensitivity"), sel));
+  return box;
+}
+
+function reviewBanner(s, render) {
+  const box = h("div", { class: "card", style: "margin-top:14px;padding:10px 14px;" + (s.reviewed ? "background:#eefbf0" : "background:#fff8e6") });
+  if (s.reviewed) {
+    box.append(h("div", { class: "row" }, h("b", {}, "\u2713 Transcript confirmed"), h("span", { class: "mut" }, "The overview, keywords and flashcards were made from the checked text."), h("span", { class: "grow" }),
+      h("button", { class: "small", onclick: () => { reviewMode = !reviewMode; render(); } }, reviewMode ? "Done editing" : "Edit again")));
+  } else {
+    box.append(h("b", {}, "Check the transcript before you share it"),
+      h("div", { class: "mut", style: "margin:4px 0 8px" }, "Automatic transcription is not perfect, especially for Bisaya and Filipino. Fix wrong words and wrong speakers, then confirm. The overview, keywords and flashcards are rewritten from your checked text."),
+      h("div", { class: "row" },
+        h("button", { class: "small", onclick: () => { reviewMode = !reviewMode; render(); } }, reviewMode ? "Done editing" : "Review & edit transcript"),
+        h("button", { class: "small primary", onclick: async () => {
+          const left = s.segments.reduce((a, x) => a + flaggedIn(x).length, 0);
+          if (!(await ask((left ? left + " unsure word" + (left === 1 ? " is" : "s are") + " not checked yet. " : "") + "Confirm the transcript? The overview, keywords and flashcards are rewritten from it. Edited flashcards are replaced and the deck goes back to draft.", "Confirm"))) return;
+          reviewMode = false;
+          act(async () => { await api("/sessions/" + s.id + "/confirm", { method: "POST" }); render(); }); } }, "Confirm transcript & rewrite notes")));
+  }
+  return box;
+}
+
+function segEditor(x) {
+  const note = h("span", { class: "mut", style: "margin-left:8px" }, "");
+  const save = async (body) => { try { const r = await api("/segments/" + x.id, { method: "PATCH", json: body }); if (body.speaker) x.speaker = r.speaker; if (body.text !== undefined) x.text = r.text; note.textContent = "saved"; } catch (e) { note.textContent = "not saved"; } };
+  const sel = h("select", { onchange: () => save({ speaker: sel.value }) }, ...["Teacher", "Student"].map(v => h("option", { value: v, selected: x.speaker === v }, v)));
+  const ta = h("textarea", { rows: 2, style: "width:100%;margin-top:4px", onchange: () => save({ text: ta.value }) }, x.text);
+  return h("div", { class: "seg " + x.speaker }, h("div", { class: "meta" }, fmt(x.start), sel, note), ta);
+}
+
 function whyPanel(s) {
   const box = h("details", { class: "card", style: "margin-top:14px;background:#fafbfc;padding:10px 14px" });
   const body = h("div", { class: "mut", style: "margin-top:8px" }, "Loading...");

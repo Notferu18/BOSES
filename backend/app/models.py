@@ -66,6 +66,16 @@ class ClassSession(Base):
     keywords = relationship("Keyword", cascade="all, delete-orphan")
     flashcards = relationship("Flashcard", cascade="all, delete-orphan")
     fixes = relationship("WordFix", cascade="all, delete-orphan")
+    review = relationship("SessionReview", uselist=False, cascade="all, delete-orphan")
+
+
+class SessionReview(Base):
+    """The teacher checked the transcript and confirmed it. A reprocess or a later edit removes this row."""
+    __tablename__ = "session_reviews"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("class_sessions.id"), unique=True, index=True)
+    reviewer_id: Mapped[int] = mapped_column(Integer)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class TranscriptSegment(Base):
@@ -77,6 +87,19 @@ class TranscriptSegment(Base):
     speaker_role: Mapped[str] = mapped_column(String(30), default="Unlabeled")
     language_tags: Mapped[str | None] = mapped_column(String(80), nullable=True)
     text: Mapped[str] = mapped_column(Text)
+
+    conf = relationship("SegmentConfidence", uselist=False, cascade="all, delete-orphan")
+
+
+class SegmentConfidence(Base):
+    """How sure the speech engine was about each word of one transcript line, and what the other engine heard there.
+    Used only to point the teacher at words worth checking. Nothing is changed automatically."""
+    __tablename__ = "segment_confidence"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    segment_id: Mapped[int] = mapped_column(ForeignKey("transcript_segments.id"), unique=True, index=True)
+    words_json: Mapped[str] = mapped_column(Text, default="[]")      # [[word, confidence 0-1], ...] in spoken order
+    alt_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # the same stretch as heard by the other engine
+    resolved_json: Mapped[str] = mapped_column(Text, default="[]")   # words the teacher already checked
 
 
 class Summary(Base):

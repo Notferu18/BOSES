@@ -7,6 +7,7 @@ keywords like "isang" and cards like 'What was said about "isang"?'. This versio
   * weights words by how rare they are in everyday language (wordfreq) so topic words beat common ones
   * writes fill-in-the-blank and definition cards from real sentences, never "What was said about X?"
 """
+from typing import Any
 import math
 import re
 from collections import Counter
@@ -93,6 +94,15 @@ def is_chatter(s: str) -> bool:
     return pron >= 2 and pron / len(w) >= 0.2
 
 
+_NEEDS_CTX = set("this that it its these those they he she there again also then so but and because which who given such".split())
+
+
+def needs_context(s: str) -> bool:
+    """A sentence that only makes sense after the one before it ('This is the sequence...', 'It is considered...')."""
+    w = _tok(s)
+    return not w or w[0] in _NEEDS_CTX
+
+
 def is_question(s: str) -> bool:
     return s.rstrip().endswith("?")
 
@@ -137,29 +147,82 @@ def _weights(text: str):
     return wt
 
 
-def extractive(text: str, n: int = 4):
-    """Key sentences: rare-word weight per word, mild preference for medium length, near-duplicates skipped."""
+POOL = 40          # candidate sentences that SHAP ranks
+
+
+def _pool(text: str, extra=()):
+    """Candidate lesson sentences (self-contained statements). `extra` sentences are always included."""
     sents = sentences(text)
-    if not sents:
-        return []
+    free = [s for s in sents if not needs_context(s)]
+    if len(free) >= 3:
+        sents = free
     wt = _weights(text)
-    scored = []
-    for i, s in enumerate(sents):
-        w = [x for x in _tok(s) if x in wt]
-        if not w:
-            continue
-        sc = sum(wt[x] for x in set(w)) / (len(w) ** 0.5) * (1.1 if 9 <= len(_tok(s)) <= 26 else 0.9)
-        scored.append((sc, i, s))
-    scored.sort(reverse=True)
+    sents = sorted(sents, key=lambda s: -sum(wt.get(x, 0) for x in set(_tok(s))) / (len(_tok(s)) ** 0.5))[:POOL]
+    for e in extra:
+        if e not in sents:
+            sents.append(e)
+    return sents, wt
+
+
+SHAP_ENGINE = "none"     # which engine the last shap_values() call used: shap | closed-form | none
+
+
+def shap_values(text: str, extra=()):
+    """SHAP importance of each candidate sentence for the summary.
+
+    The model being explained is a summary-value function f(S) = sum of the weights of the distinct key words covered by the
+    chosen sentences S (frequency x rarity; a word said in two chosen sentences counts once, so repeating the same idea earns
+    no extra credit). SHAP (Shapley values, via the `shap` library) shares each word's credit fairly among the sentences
+    that contain it. Returns (sentences, values, per_word) where per_word[i] = {word: (credit, number of candidate sentences that contain it)}."""
+    global SHAP_ENGINE
+    import numpy as np
+    sents, wt = _pool(text, extra)
+    toks = [set(x for x in _tok(s) if x in wt) for s in sents]
+    vocab = sorted({w for ts in toks for w in ts})
+    if not sents or not vocab:
+        SHAP_ENGINE = "none"
+        return sents, [0.0] * len(sents), [{} for _ in sents]
+    idx = {w: j for j, w in enumerate(vocab)}
+    A = np.zeros((len(sents), len(vocab)))
+    for i, ts in enumerate(toks):
+        for w in ts:
+            A[i, idx[w]] = 1.0
+    wv = np.array([wt[w] for w in vocab])
+
+    def f(masks):                                   # masks: (m, n_sentences) of 0/1 -> summary value
+        return ((np.atleast_2d(masks) @ A) > 0).astype(float) @ wv
+
+    n = len(sents)
+    try:
+        import shap
+        ex = shap.explainers.Permutation(f, np.zeros((1, n)), max_evals=2 * n * 6000 + 1, seed=0)
+        res: Any = ex(np.ones((1, n)))           # a shap.Explanation; shap's stubs say list
+        vals = np.asarray(res.values[0], dtype=float)
+        engine = "shap"
+    except Exception:                               # shap not installed: the same Shapley values in closed form
+        k = A.sum(axis=0)
+        vals = (A * (wv / np.maximum(k, 1))).sum(axis=1)
+        engine = "closed-form"
+    k = A.sum(axis=0)
+    credit = [{vocab[j]: (float(wv[j] / k[j]), int(k[j])) for j in range(len(vocab)) if A[i, j]} for i in range(n)]
+    SHAP_ENGINE = engine
+    return sents, [float(v) for v in vals], credit
+
+
+def extractive(text: str, n: int = 4):
+    """Key sentences: the sentences with the highest SHAP importance, near-duplicates skipped, shown in speaking order."""
+    sents, vals, _ = shap_values(text)
+    order = sorted(range(len(sents)), key=lambda i: -vals[i])
     picked = []
-    for sc, i, s in scored:
-        a = set(_tok(s))
-        if any(len(a & set(_tok(p))) / max(1, len(a | set(_tok(p)))) > 0.5 for _, p in picked):
+    for i in order:
+        a = set(_tok(sents[i]))
+        if any(len(a & set(_tok(sents[j]))) / max(1, len(a | set(_tok(sents[j])))) > 0.5 for j in picked):
             continue
-        picked.append((i, s))
+        picked.append(i)
         if len(picked) >= n:
             break
-    return [s for _, s in sorted(picked)]
+    pos = {s: text.find(s[:30]) for s in sents}
+    return [sents[i] for i in sorted(picked, key=lambda i: pos[sents[i]])]
 
 
 def keywords(text: str, n: int = 8):
@@ -229,6 +292,8 @@ def flashcards(text: str, kws, n: int = 6):
         if i in used_sent:
             continue
         s = sents[i]
+        if needs_context(s) or not 8 <= len(_tok(s)) <= 24 or _known_share(s) < 0.85:
+            continue                          # fragments, 'This is...' lines and garbled speech make bad cards
         here = [k for k in kw_single if k not in used_kw and re.search(r"\b" + re.escape(k) + r"\b", s, re.I)]
         if not here:
             continue

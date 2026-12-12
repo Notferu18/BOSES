@@ -7,3 +7,4 @@ cryptography
 pyjwt
 requests
 wordfreq
+shap

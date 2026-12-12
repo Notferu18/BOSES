@@ -68,19 +68,21 @@ AFFIX = ("pagka", "mag", "nag", "pag", "mang", "nang", "gina", "gi", "ma", "mo",
 SUFFIX = ("hon", "han", "on", "an", "a", "ng", "ay", "un", "nun")
 
 # ---- evidence sources ---------------------------------------------------------------------------------
-_wf = None
+_wf = None          # wordfreq.zipf_frequency once loaded
+_wf_tried = False
 _roots = None
 _nb = None
 
 
 def _zipf(word, lang):
-    global _wf
-    if _wf is None:
+    global _wf, _wf_tried
+    if not _wf_tried:
+        _wf_tried = True
         try:
             from wordfreq import zipf_frequency
             _wf = zipf_frequency
         except Exception:
-            _wf = False
+            _wf = None
     return _wf(word, lang) if _wf else 0.0
 
 
@@ -258,10 +260,10 @@ def resolve(emits, prior=None):
     against the Bisaya/Filipino words around them (up to WINDOW words each side, nearer words count more);
     with no neighbours the session prior decides, and Bisaya is the default for this pilot."""
     n = len(emits)
-    strong = [None] * n
+    strong: list[str | None] = [None] * n
     for i, e in enumerate(emits):
         if e and max(e.values()) >= STRONG:
-            strong[i] = max(e, key=e.get)
+            strong[i] = max(e, key=lambda k: e[k])
     prior = prior or {"ceb": .5, "fil": .3, "eng": .2}
     out = []
     for i, e in enumerate(emits):
@@ -273,13 +275,14 @@ def resolve(emits, prior=None):
             continue
         votes = {"ceb": 0.0, "fil": 0.0}
         for j in range(max(0, i - WINDOW), min(n, i + WINDOW + 1)):
-            if j != i and strong[j] in votes:
-                votes[strong[j]] += 1 / (1 + abs(i - j))
+            sj = strong[j]
+            if j != i and sj in votes:
+                votes[sj] += 1 / (1 + abs(i - j))
         tot = votes["ceb"] + votes["fil"]
         ctx = {l: (votes[l] / tot if tot else prior[l] / (prior["ceb"] + prior["fil"])) if l in votes else 1.0
                for l in LANGS}
         sc = {l: e[l] * (0.35 + ctx[l]) for l in LANGS}
-        out.append(max(sc, key=sc.get))
+        out.append(max(sc, key=lambda k: sc[k]))
     return out
 
 

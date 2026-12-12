@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import nlp_placeholder as nlp
+from . import nlp
 from .common import deck_status, is_enrolled
 from .db import get_db
 from .models import (ClassSession, Classroom, Enrollment, Flashcard, FlashcardDeck, FlashcardProgress, User, now)
@@ -103,9 +103,9 @@ def save_deck(sid: int, body: DeckIn, user: User = Depends(require_role("teacher
 def regen(cid: int, user: User = Depends(require_role("teacher")), db: Session = Depends(get_db)):
     """Re-derive the answer from another sentence of the transcript that mentions the same keyword."""
     c = db.get(Flashcard, cid)
-    s = _own_session(db, c.session_id, user) if c else None
     if c is None:
         raise HTTPException(404, "Card not found")
+    s = _own_session(db, c.session_id, user)
     full = " ".join(x.text for x in s.segments)
     sents = nlp.sentences(full)
     if c.question.startswith("Fill in the blank:"):       # same missing word, another sentence that contains it
@@ -118,11 +118,11 @@ def regen(cid: int, user: User = Depends(require_role("teacher")), db: Session =
         i = opts.index(c.question) if c.question in opts else -1
         c.question = opts[(i + 1) % len(opts)]
     else:
-        m = re.search(r'"(.+?)"', c.question) or re.match(r"What is (?:the |a |an )?(.+)\?$", c.question)
+        m = re.search(r'"(.+?)"', c.question) or re.match(r"What (?:is|are) (?:the |a |an )?(.+?)\?$", c.question)
         if not m:
             raise HTTPException(422, "Only auto-generated cards can be regenerated. Edit this one by hand.")
         kw = m.group(1).lower()
-        hits = [x for x in sents if kw in x.lower()]
+        hits = [x for x in sents if kw in x.lower() and not nlp.needs_context(x) and 6 <= len(x.split()) <= 25]
         if len(hits) < 2:
             raise HTTPException(422, "The transcript has no other sentence about this keyword")
         i = hits.index(c.answer) if c.answer in hits else -1

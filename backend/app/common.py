@@ -1,4 +1,5 @@
 """Shared helpers: JSON shapes, visibility rules, file cleanup."""
+import json
 import secrets
 from pathlib import Path
 
@@ -62,7 +63,8 @@ def session_json(db: Session, s: ClassSession, viewer: User, detail: bool = Fals
     d = {"id": s.id, "title": s.title, "classroom_id": s.classroom_id,
          "class_name": c.name if c else "-", "status": s.status, "error": s.error,
          "duration_sec": s.duration_sec, "created_at": s.created_at.isoformat() + "Z",
-         "flashcard_count": len(s.flashcards), "deck_status": deck_status(db, s.id)}
+         "flashcard_count": len(s.flashcards), "deck_status": deck_status(db, s.id),
+         "reviewed": bool(s.review), "reviewed_at": (s.review.reviewed_at.isoformat() + "Z") if s.review else None}
     if viewer.role == "student" and d["deck_status"] != "published":
         d["flashcard_count"] = 0
     if s.status == "processing":
@@ -73,12 +75,23 @@ def session_json(db: Session, s: ClassSession, viewer: User, detail: bool = Fals
         d["hidden"] = s.hidden_by_teacher
         d["has_audio"] = bool(s.raw_path and Path(s.raw_path).exists())
     if viewer.role == "admin":
-        d["teacher_name"] = (db.get(User, s.teacher_id).name if db.get(User, s.teacher_id) else "-")
-        d["raw_bytes"] = Path(s.raw_path).stat().st_size if d["has_audio"] else 0
+        teacher = db.get(User, s.teacher_id)
+        d["teacher_name"] = teacher.name if teacher else "-"
+        d["raw_bytes"] = Path(s.raw_path).stat().st_size if d["has_audio"] and s.raw_path else 0
     if detail:
         fixes = db.scalars(select(WordFix).where(WordFix.session_id == s.id).order_by(WordFix.id)).all()
-        d["segments"] = [{"start": x.start_time, "end": x.end_time, "speaker": x.speaker_role,
+        d["segments"] = [{"id": x.id, "start": x.start_time, "end": x.end_time, "speaker": x.speaker_role,
                           "text": apply_fixes(x.text, fixes), "langs": x.language_tags} for x in s.segments]
+        if viewer.role != "student":             # words the speech engine was unsure of, for the Needs review list
+            from .confidence import low_words
+            for seg, x in zip(d["segments"], s.segments):
+                if x.conf:
+                    try:
+                        w = low_words(json.loads(x.conf.words_json or "[]"), seg["text"], json.loads(x.conf.resolved_json or "[]"))
+                    except ValueError:
+                        w = []
+                    if w:
+                        seg["words"] = w
         if viewer.role == "student" and not STUDENT_TRANSCRIPT:
             d["segments"], d["transcript_hidden"] = [], True
         d["corrections"] = sum(1 for f in fixes if f.status == "accepted")

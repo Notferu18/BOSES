@@ -25,10 +25,9 @@ SYSTEM = (
 SCHEMA = (
     'Return JSON: {"overview": ["3 to 5 short sentences on what the lesson covered"], '
     '"keywords": ["up to 8 key terms of the lesson, 1 to 3 words each, copied from the transcript"], '
-    '"key_sentences": ["3 to 5 sentences copied WORD FOR WORD from the transcript that state lesson content"], '
     '"flashcards": [{"q": "question", "a": "short answer (max 12 words)"}]} '
-    "Key sentences: definitions, explanations or examples of the lesson. Never greetings, instructions, counting, calling on students, or questions. "
-    "Flashcards (up to 6): only about concepts, terms, definitions and examples that the teacher EXPLAINED. "
+    "Flashcards (up to 6): each q is a full question ending in a question mark, for example 'What is the plot of a story?' with the answer 'The sequence of events'. "
+    "Only about concepts, terms, definitions and examples that the teacher EXPLAINED. "
     "The answer must be stated in the transcript. Never make a card from the conversation itself: who said what, instructions, "
     "or questions the teacher asked the students. If a question is not answered in the transcript, do not make a card. "
     "Skip anything you are not sure about."
@@ -86,8 +85,8 @@ def _lines(x):
     out = []
     for i in x if isinstance(x, list) else []:
         s = re.sub(r"^[\-\*\u2022\d\.\)\s]+", "", str(i)).strip()
-        if len(s) > 320:                                  # the model wrote a paragraph: split it into sentences
-            out += [p.strip() for p in re.split(r"(?<=[.!?])\s+", s) if p.strip()]
+        if len(s) > 200:                                  # the model wrote a paragraph: split it into sentences
+            out += [p.strip() for p in re.split(r"(?<=[.!?])\s+(?=[A-Z\"\u2018\u201c])", s) if p.strip()]
         elif s:
             out.append(s)
     return out
@@ -100,7 +99,7 @@ def _check_overview(lines, vocab):
             continue
         sh, n = vocab.share(s, need_content=2)
         if n and sh >= 0.35:
-            keep.append(s if s[-1] in ".!?" else s + ".")
+            keep.append(s if re.search(r"[.!?][\"\u201d\u2019']?$", s) else s + ".")
     return keep[:6]
 
 
@@ -165,7 +164,9 @@ def _check_cards(items, sents):
         if not isinstance(c, dict):
             continue
         q, a = str(c.get("q", "")).strip(), str(c.get("a", "")).strip()
-        if not (15 <= len(q) <= 220 and q.endswith("?") and 1 <= len(a) <= 120 and len(a.split()) <= 14):
+        if q and not q.endswith("?"):                  # the model gave just a term or a statement: make it a question
+            q = ("What is " + q.rstrip(" .:") + "?") if len(q.split()) <= 5 else q.rstrip(" .:") + "?"
+        if not (15 <= len(q) <= 220 and q.endswith("?") and 1 <= len(a) <= 120 and len(a.split()) <= 18):
             continue
         if q.lower() in seen or a.lower() in q.lower() or re.search(r"\b(teacher|student|asked|said|told|number \d)\b", q, re.I):
             continue
@@ -186,7 +187,7 @@ def _check_key_sentences(items, sents):
             continue
         i = norm.index(m[0])
         s = sents[i]
-        if i in used or nlp.is_question(s) or nlp.is_chatter(s) or not 6 <= len(s.split()) <= 45:
+        if i in used or nlp.is_question(s) or nlp.is_chatter(s) or nlp.needs_context(s) or not 6 <= len(s.split()) <= 45:
             continue
         used.add(i)
         out.append((i, s))
@@ -252,7 +253,6 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
                 raw_over += _lines(d.get("overview"))
                 kws += _check_keywords(d.get("keywords"), vocab, text)
                 cards += _check_cards(d.get("flashcards"), sents)
-                ks += _check_key_sentences(d.get("key_sentences"), sents)
             if len(parts) > 1 and len(raw_over) > 6:
                 raw_over = _reduce(raw_over) or raw_over[:6]
             got_over = len(raw_over)
@@ -261,7 +261,7 @@ def build(text: str, progress=None, n_keywords=8, n_cards=6) -> Notes:
         except llm.LLMError as e:
             why = "The language model did not answer (" + str(e)[:80] + ")."
     notes.key_sentences = list(dict.fromkeys(ks))[:5]
-    notes.overview = over if len(over) >= 2 else []
+    notes.overview = over[:6]
     if not notes.overview:
         if not ready:
             notes.message = why

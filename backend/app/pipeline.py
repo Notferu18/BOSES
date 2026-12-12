@@ -1,19 +1,22 @@
 """Processing pipeline (runs after the teacher presses Process).
 v1:   ffmpeg -> 16 kHz mono WAV -> Whisper (real) -> placeholder NLP
 Later: + TitaNet/NeMo diarization, extractive+SHAP, abstractive, YAKE, T5."""
+from typing import Any
 import json
+import math
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import language_id as langid
 from . import autofix, nlp, notes as notes_mod
 from . import speakers
-from .config import (ASR_ENGINE, CEB_ENGINE, CEB_MODEL_DIR, CEB_WHISPER_MODEL, CLEAN_AUDIO, FAKE_AI, PROCESSED_DIR, WHISPER_MODEL)
+from .config import (ASR_ENGINE, CEB_ENGINE, CEB_MODEL_DIR, CEB_WHISPER_MODEL, CLEAN_AUDIO, FAKE_AI, PROCESSED_DIR, STORAGE_DIR, WHISPER_MODEL)
 from .textclean import clean_segment, compression_ratio
 from .db import SessionLocal
 from .notify import admin_ids, notify
-from .models import (Enrollment, ClassSession, Flashcard, FlashcardDeck, FlashcardProgress, Keyword, Summary, TeacherVoice, TranscriptSegment, WordFix)
+from .models import (Enrollment, ClassSession, Flashcard, FlashcardDeck, FlashcardProgress, Keyword, SegmentConfidence, Summary, TeacherVoice, TranscriptSegment, WordFix)
 from .spelling import apply_fixes
 
 WINDOW = 30  # seconds
@@ -79,8 +82,8 @@ def _whisper(name=None):
         from transformers import WhisperForConditionalGeneration, WhisperProcessor
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         proc = WhisperProcessor.from_pretrained(name)
-        model = WhisperForConditionalGeneration.from_pretrained(name, torch_dtype=torch.float16 if dev == "cuda" else torch.float32)
-        _cache[name] = (proc, model.to(dev).eval(), dev)
+        model: Any = WhisperForConditionalGeneration.from_pretrained(name, torch_dtype=torch.float16 if dev == "cuda" else torch.float32)
+        _cache[name] = (proc, model.to(dev).eval(), dev)   # Any: transformers' stubs mistype .to()
     return _cache[name]
 
 
@@ -123,25 +126,98 @@ def cut_points(y, sr, max_len=WINDOW, min_len=18):
     return cuts
 
 
-def _generate(proc, model, dev, chunk, sr, torch):  # returns (text, looped)
-    """Whisper decoding that refuses to loop: stricter settings are tried when the first output repeats itself."""
+_CONF_OK = [True]
+
+
+def _piece_words(proc, out, model, torch):
+    """Confidence per word from a generate() output that kept its scores. Returns [] if anything about it is unusual."""
+    from .confidence import words_from_tokens
+    if not getattr(out, "scores", None):
+        return []
+    # Done on the CPU on purpose: if the scores and tokens do not line up, on the GPU that is a "device-side assert"
+    # that breaks CUDA for the rest of the run; on the CPU it is an ordinary error that is caught below.
+    seq = out.sequences.cpu()
+    scores = tuple(s.float().cpu() for s in out.scores)
+    beams = getattr(out, "beam_indices", None)
+    beams = beams.cpu() if beams is not None else None
+    ts = model.compute_transition_scores(seq, scores, beam_indices=beams, normalize_logits=beams is None)[0]
+    n = int(ts.shape[0])
+    ids = seq[0][-n:].tolist()
+    tok = proc.tokenizer
+    special = set(tok.all_special_ids)
+    pieces, lps = [], []
+    for i, l in zip(ids, ts.tolist()):
+        if i in special or not math.isfinite(l):
+            continue
+        pieces.append(tok.convert_tokens_to_string([tok.convert_ids_to_tokens(i)]))
+        lps.append(l)
+    return words_from_tokens(pieces, lps)
+
+
+def _raise_if_cuda(e):
+    """GPU errors are never 'unusual output': once CUDA reports one it stays broken, so fail right here with the real cause."""
+    if "CUDA" in str(e) or "cuda" in type(e).__name__.lower() or type(e).__name__ == "AcceleratorError":
+        raise e
+
+
+def _generate(proc, model, dev, chunk, sr, torch, want_conf=False):
+    """Whisper decoding that refuses to loop: stricter settings are tried when the first output repeats itself.
+    Returns (text, looped, words); words = [[word, confidence], ...], empty unless want_conf=True."""
     feats = proc(chunk, sampling_rate=sr, return_tensors="pt").input_features.to(dev).to(model.dtype)
     tries = [dict(num_beams=1, no_repeat_ngram_size=6),
              dict(num_beams=3, no_repeat_ngram_size=4, repetition_penalty=1.2),
-             dict(do_sample=True, temperature=0.5, no_repeat_ngram_size=3, repetition_penalty=1.3)]
-    best = ""
+             # last resort stays greedy: random sampling in half precision can hit NaN/inf probabilities, which crashes the
+             # GPU ("device-side assert") and leaves it unusable until the backend restarts
+             dict(num_beams=1, no_repeat_ngram_size=3, repetition_penalty=1.5)]
+    best, best_w = "", []
     for kw in tries:
+        words, out, ids = [], None, None
         with torch.no_grad():
-            try:
-                ids = model.generate(feats, task="transcribe", max_new_tokens=220, **kw)
-            except (ValueError, TypeError, KeyError):   # some fine-tuned models have no task tokens
-                ids = model.generate(feats, max_new_tokens=220, **kw)
+            if want_conf and _CONF_OK[0]:
+                try:
+                    out = model.generate(feats, task="transcribe", max_new_tokens=220, return_dict_in_generate=True,
+                                         output_scores=True, **kw)
+                    ids = out.sequences
+                except Exception as e:
+                    _raise_if_cuda(e)            # a broken GPU must stop the job, not be hidden
+                    _CONF_OK[0] = False          # this model cannot give scores: carry on without them
+                    out = None
+            if out is None:
+                try:
+                    ids = model.generate(feats, task="transcribe", max_new_tokens=220, **kw)
+                except (ValueError, TypeError, KeyError):   # some fine-tuned models have no task tokens
+                    ids = model.generate(feats, max_new_tokens=220, **kw)
         text = proc.batch_decode(ids, skip_special_tokens=True)[0].strip()
+        if out is not None:
+            try:
+                words = _piece_words(proc, out, model, torch)
+            except Exception as e:
+                _raise_if_cuda(e)
+                words = []
         t, flags = clean_segment(text)
         if t and "loop" not in flags and compression_ratio(text) < 2.4:
-            return t, False
-        best = best or t
-    return best, True  # still repetitive after retries: keep one copy of the looped words, but do not trust it for summaries
+            return t, False, words
+        if not best:
+            best, best_w = t, words
+    return best, True, best_w  # still repetitive after retries: keep one copy of the looped words, but do not trust it for summaries
+
+
+def _short_error(e, session_id):
+    """Message shown on the session: the error, plus the file and line it came from. The full traceback goes to
+    storage/errors.log (never into the database, so transcript text cannot leak into the message)."""
+    import traceback
+    tb = traceback.extract_tb(e.__traceback__)
+    where = f" [{Path(tb[-1].filename).name}:{tb[-1].lineno} in {tb[-1].name}]" if tb else ""
+    try:
+        log = STORAGE_DIR / "errors.log"
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} session {session_id} ===\n")
+            f.write("".join(traceback.format_exception(type(e), e, e.__traceback__)))
+    except Exception:
+        pass
+    first = (str(e).strip().splitlines() or [type(e).__name__])[0]
+    msg = f"{type(e).__name__}: {first}"
+    return (msg[:500 - len(where)] + where)[:500]
 
 
 def _ceb_share(text):
@@ -172,6 +248,13 @@ def _flag_for_cebuano(wh, loop):
     return eng < 70
 
 
+def _extra(text, wh, wh_w, ce, ce_w):
+    """Confidence words of the engine whose text was kept, and the other engine's text for the same stretch."""
+    if ce and text == ce:
+        return {"words": ce_w, "alt": wh if wh != ce else None}
+    return {"words": wh_w, "alt": ce if ce and ce != wh else None}
+
+
 def _transcribe_router(y, sr, sid):
     """Pass 1: the main Whisper model on every piece (English + Filipino). Pass 2: the Cebuano model on flagged pieces.
     One model in memory at a time. Returns (segs, duration, shaky)."""
@@ -185,26 +268,29 @@ def _transcribe_router(y, sr, sid):
         if float(np.sqrt(np.mean(chunk ** 2))) >= 0.003 and speech_ratio(chunk, sr) >= 0.06:
             pieces.append((a, b))
     n = max(1, len(pieces))
-    first = []
+    first, second_w = [], {}
     proc, model, dev = _whisper()
     for i, (a, b) in enumerate(pieces):
         _prog(sid, 12 + 40 * i / n, f"Transcribing, pass 1 of 2 ({i + 1}/{n})")
-        first.append(_generate(proc, model, dev, y[a:b], sr, torch))
+        first.append(_generate(proc, model, dev, y[a:b], sr, torch, want_conf=True))
     free_models()
     second = {}
-    todo = [i for i, (wh, loop) in enumerate(first) if _flag_for_cebuano(wh, loop)]
+    todo = [i for i, (wh, loop, _w) in enumerate(first) if _flag_for_cebuano(wh, loop)]
     if todo and not FAKE_AI:
         try:
+            cproc = cmodel = cdev = None
             if CEB_ENGINE == "whisper":
                 cproc, cmodel, cdev = _whisper(CEB_WHISPER_MODEL)
             for j, i in enumerate(todo):
                 _prog(sid, 52 + 28 * j / max(1, len(todo)), f"Reading the Bisaya parts, pass 2 of 2 ({j + 1}/{len(todo)})")
                 a, b = pieces[i]
                 if CEB_ENGINE == "whisper":
-                    second[i] = _generate(cproc, cmodel, cdev, y[a:b], sr, torch)[0]
+                    g = _generate(cproc, cmodel, cdev, y[a:b], sr, torch, want_conf=True)
+                    second[i], second_w[i] = g[0], g[2]
                 else:
                     from . import ctc_engine
-                    second[i] = clean_segment(ctc_engine.transcribe_chunk(y[a:b], sr, CEB_MODEL_DIR))[0]
+                    raw, second_w[i] = ctc_engine.transcribe_chunk(y[a:b], sr, CEB_MODEL_DIR, with_conf=True)
+                    second[i] = clean_segment(raw)[0]
         except Cancelled:
             raise
         except Exception as e:        # the Cebuano model is optional: keep the first pass if it cannot run
@@ -212,19 +298,21 @@ def _transcribe_router(y, sr, sid):
             _prog(sid, 80, "Cebuano model unavailable, using pass 1")
         finally:
             free_models()
-    segs, shaky = [], set()
+    segs, shaky, extra = [], set(), {}
     for i, (a, b) in enumerate(pieces):
-        wh, loop = first[i]
-        text = pick_text(wh, second.get(i, ""))
+        wh, loop, wh_w = first[i]
+        ce = second.get(i, "")
+        text = pick_text(wh, ce)
         if text:
             if loop and text == wh:
                 shaky.add(len(segs))
+            extra[len(segs)] = _extra(text, wh, wh_w, ce, second_w.get(i, []))
             segs.append((a / sr, b / sr, text))
-    return segs, len(y) / sr, shaky
+    return segs, len(y) / sr, shaky, extra
 
 
 def transcribe(wav_path: str, sid=None):
-    """Return (segments, duration, shaky). One segment per speech window (<= 30 s, cut at pauses).
+    """Return (segments, duration, shaky, extra). One segment per speech window (<= 30 s, cut at pauses).
     shaky = indexes of windows that looped or were mostly noise: shown in the transcript but kept out of summaries/flashcards."""
     import numpy as np
     import soundfile as sf
@@ -239,36 +327,39 @@ def transcribe(wav_path: str, sid=None):
             segs.append((float(start), float(min(start + WINDOW, duration)),
                          f"[fake transcript window {i + 1}] Today we will discuss database management. "
                          "Ang atong topic karon kay about sa database normalization."))
-        return segs, duration, set()
+        return segs, duration, set(), {}
 
     import torch
     engine = ASR_ENGINE if ASR_ENGINE in ("whisper", "ceb", "hybrid", "router") else "whisper"
     if engine == "router":
         return _transcribe_router(y, sr, sid)
+    proc = model = dev = None
     if engine != "ceb":
         proc, model, dev = _whisper()
     cuts = cut_points(y, sr)
     total = len(cuts) - 1
-    segs, shaky = [], set()
+    segs, shaky, extra = [], set(), {}
     for k in range(total):
         a, b = cuts[k], cuts[k + 1]
         _prog(sid, 15 + 65 * k / total, f"Transcribing part {k + 1} of {total}")
         chunk = y[a:b]
         if float(np.sqrt(np.mean(chunk ** 2))) < 0.003 or speech_ratio(chunk, sr) < 0.06:  # silence or noise only: skip
             continue
-        wh, loop = "", False
-        ce = ""
+        wh, loop, wh_w = "", False, []
+        ce, ce_w = "", []
         if engine in ("whisper", "hybrid"):
-            wh, loop = _generate(proc, model, dev, chunk, sr, torch)
+            wh, loop, wh_w = _generate(proc, model, dev, chunk, sr, torch, want_conf=True)
         if engine in ("ceb", "hybrid"):
             from . import ctc_engine
-            ce, _ = clean_segment(ctc_engine.transcribe_chunk(chunk, sr, CEB_MODEL_DIR))
+            raw, ce_w = ctc_engine.transcribe_chunk(chunk, sr, CEB_MODEL_DIR, with_conf=True)
+            ce, _ = clean_segment(raw)
         text = pick_text(wh, ce) if engine == "hybrid" else (ce if engine == "ceb" else wh)
         if text:
             if loop and text == wh:
                 shaky.add(len(segs))
+            extra[len(segs)] = _extra(text, wh, wh_w, ce, ce_w)
             segs.append((a / sr, b / sr, text))
-    return segs, duration, shaky
+    return segs, duration, shaky, extra
 
 
 def run(session_id: int, clean: str | None = None):
@@ -281,6 +372,8 @@ def run(session_id: int, clean: str | None = None):
         try:
             _prog(s.id, 5, "Preparing the audio")
             dst = str(PROCESSED_DIR / f"{s.id}_16k.wav")
+            if not s.raw_path:
+                raise RuntimeError("The recording has no audio file.")
             convert_to_wav(s.raw_path, dst)
             s.processed_path = dst
             level = clean if clean in ("off", "light", "strong") else CLEAN_AUDIO
@@ -290,7 +383,7 @@ def run(session_id: int, clean: str | None = None):
                 asr_wav = str(PROCESSED_DIR / f"{s.id}_clean.wav")
                 clean_wav(dst, asr_wav, level)
             try:
-                segs, duration, shaky = transcribe(asr_wav, s.id)
+                segs, duration, shaky, extra = transcribe(asr_wav, s.id)
             finally:
                 free_models()
             s.duration_sec = duration
@@ -300,6 +393,8 @@ def run(session_id: int, clean: str | None = None):
             db.query(FlashcardDeck).filter(FlashcardDeck.session_id == s.id).delete(synchronize_session=False)
             for old in (s.segments + s.summaries + s.keywords + s.flashcards + s.fixes):
                 db.delete(old)
+            if s.review:
+                db.delete(s.review)
             db.flush()
             _prog(s.id, 82, "Labeling Teacher and Student voices")
             roles = ["Unlabeled"] * len(segs)
@@ -314,9 +409,17 @@ def run(session_id: int, clean: str | None = None):
                 tags = [langid.tag_string(langid.summarize(langid.analyze(t, prior=prior))) for _, _, t in segs]
             except Exception:
                 tags = [None] * len(segs)
+            rows = []
             for (a, b, t), role, tag in zip(segs, roles, tags):
-                db.add(TranscriptSegment(session_id=s.id, start_time=a, end_time=b,
-                                         speaker_role=role, language_tags=tag or None, text=t))
+                row = TranscriptSegment(session_id=s.id, start_time=a, end_time=b,
+                                        speaker_role=role, language_tags=tag or None, text=t)
+                db.add(row)
+                rows.append(row)
+            db.flush()
+            for i, row in enumerate(rows):          # how sure the engine was about each word (for the Needs review list)
+                ex = extra.get(i)
+                if ex and (ex["words"] or ex["alt"]):
+                    db.add(SegmentConfidence(segment_id=row.id, words_json=json.dumps(ex["words"], ensure_ascii=False), alt_text=ex["alt"]))
             _prog(s.id, 88, "Fixing Bisaya spelling")
             try:  # optional: never blocks the transcript
                 autofix.run(db, s.id, [t for i, (_, _, t) in enumerate(segs) if i not in shaky])
@@ -333,10 +436,11 @@ def run(session_id: int, clean: str | None = None):
         except Cancelled:
             db.rollback()
             s = db.get(ClassSession, session_id)
-            s.status, s.error = "failed", "Cancelled. Press Retry processing to start again."
+            if s is not None:
+                s.status, s.error = "failed", "Cancelled. Press Retry processing to start again."
         except Exception as e:  # keep the message short and free of transcript text
             s.status = "failed"
-            s.error = str(e)[:400]
+            s.error = _short_error(e, session_id)
             notify(db, [s.teacher_id] + admin_ids(db), "failed", f"“{s.title}” failed to process", f"session:{s.id}")
         db.commit()
     finally:
@@ -351,7 +455,7 @@ def _write_notes(db, s, full, part="all"):
     The overview, keywords and cards come from the language model if it is running, otherwise from the rules."""
     n = notes_mod.build(full, progress=lambda i, k: _prog(s.id, 92 + int(6 * i / max(1, k)), f"Writing the notes ({i + 1}/{k})"))
     if part in ("all", "summary"):
-        ext = n.key_sentences if len(n.key_sentences) >= 2 else nlp.extractive(full)
+        ext = nlp.extractive(full)
         db.add(Summary(session_id=s.id, summary_type="extractive", content="\n".join(ext), is_placeholder=False))
         if n.overview:
             db.add(Summary(session_id=s.id, summary_type="abstractive", content="\n".join(n.overview), is_placeholder=False))
@@ -394,11 +498,13 @@ def regen_notes(session_id: int, part: str = "all"):
         except Cancelled:
             db.rollback()
             s = db.get(ClassSession, session_id)
-            s.status, s.error = "completed", None          # the old notes are still there
+            if s is not None:
+                s.status, s.error = "completed", None      # the old notes are still there
         except Exception as e:
             db.rollback()
             s = db.get(ClassSession, session_id)
-            s.status, s.error = "completed", "Could not rewrite the notes: " + str(e)[:200]
+            if s is not None:
+                s.status, s.error = "completed", "Could not rewrite the notes: " + str(e)[:200]
         db.commit()
     finally:
         PROGRESS.pop(session_id, None)

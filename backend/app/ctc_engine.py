@@ -4,6 +4,7 @@ It only knows Cebuano letters (no punctuation, no capitals, no English), so BOSE
 (BOSES_ASR_ENGINE=ceb) or next to Whisper (BOSES_ASR_ENGINE=hybrid, see pipeline.py).
 Folder needed (from Hugging Face / Drive): config.json, model.safetensors, vocab.json, preprocessor_config.json.
 """
+from typing import Any
 import json
 import re
 from pathlib import Path
@@ -40,24 +41,35 @@ def load(model_dir: str):
         vocab = json.loads((p / "vocab.json").read_text(encoding="utf-8"))
         id2tok = {v: k for k, v in vocab.items()}
         dev = "cuda" if torch.cuda.is_available() else "cpu"
-        model = Wav2Vec2ForCTC.from_pretrained(str(p)).to(dev).eval()
+        model: Any = Wav2Vec2ForCTC.from_pretrained(str(p))   # transformers' stubs mistype .to()
+        model = model.to(dev).eval()
         _cache["m"] = (model, id2tok, int(model.config.pad_token_id), dev)
     return _cache["m"]
 
 
-def transcribe_chunk(chunk, sr, model_dir: str) -> str:
-    """chunk: float32 mono numpy array at 16 kHz (up to ~30 s). Returns tidy text ('' when nothing was heard)."""
+def transcribe_chunk(chunk, sr, model_dir: str, with_conf: bool = False):
+    """chunk: float32 mono numpy array at 16 kHz (up to ~30 s). Returns tidy text ('' when nothing was heard).
+    With with_conf=True returns (text, words) where words = [[word, confidence], ...]."""
     import numpy as np
     import torch
     model, id2tok, pad, dev = load(model_dir)
     x = chunk.astype("float32")
     if len(x) < sr // 2:
-        return ""
+        return ("", []) if with_conf else ""
     x = (x - x.mean()) / (x.std() + 1e-7)               # same normalisation as preprocessor_config (do_normalize)
     with torch.no_grad():
         logits = model(torch.from_numpy(x)[None].to(dev)).logits[0]
+        probs = logits.softmax(-1).max(-1).values.tolist() if with_conf else None
     ids = logits.argmax(-1).tolist()
-    return tidy(ctc_greedy(ids, id2tok, pad))
+    text = tidy(ctc_greedy(ids, id2tok, pad))
+    if not with_conf:
+        return text
+    try:
+        from .confidence import words_from_ctc
+        words = words_from_ctc(ids, probs, id2tok, pad)
+    except Exception:
+        words = []
+    return text, words
 
 
 def unload():

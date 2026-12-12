@@ -1,86 +1,78 @@
-"""Explainable notes: why each keyword, key sentence and flashcard was picked. Computed on the fly from the transcript, nothing stored."""
-import difflib
+"""Explainable summary: SHAP importance of every key sentence, why it was picked, and a popup for every key term
+(definition from the lesson + every time it was said). Computed on the fly from the transcript, nothing is stored."""
 import re
 
 from . import nlp
 from .spelling import apply_fixes
 
 
-def _mmss(t):
-    t = int(t or 0)
-    return f"{t // 60}:{t % 60:02d}"
-
-
-def _find(segs, needle_tokens):
-    """Segments (in time order) whose text contains every token."""
-    out = []
-    for g in segs:
-        toks = set(nlp._tok(g["text"]))
-        if all(w in toks for w in needle_tokens):
-            out.append(g)
-    return out
-
-
-def _where(segs, sentence):
-    """Timestamp of the segment that best matches a sentence."""
-    best, score = None, 0.0
-    n = re.sub(r"[^a-z0-9 ]+", " ", sentence.lower()).split()
-    for g in segs:
-        m = difflib.SequenceMatcher(None, n, re.sub(r"[^a-z0-9 ]+", " ", g["text"].lower()).split()).ratio()
-        if m > score:
-            best, score = g, m
-    return _mmss(best["start"]) if best and score > 0.3 else None
-
-
-def build(segments, fixes, keywords, key_sentences, cards):
-    segs = [{"start": s.start_time, "text": apply_fixes(s.text, fixes)} for s in segments]
-    full = " ".join(s["text"] for s in segs)
-    toks = nlp._tok(nlp.clean_text(full))
-    total = max(1, len(toks))
-    wt = nlp._weights(full)
-    top = sorted(wt.values(), reverse=True)
-    out = {"keywords": [], "sentences": [], "cards": [], "note": (
-        "Keywords are scored by how often a word is said x how special it is (everyday words score low). "
-        "Because the score is a plain sum, each word's share is exact. Key sentences and flashcards must be real, "
-        "lesson-stating sentences of the transcript (no questions, no classroom talk).")}
-    kws = [k.keyword for k in keywords]
-    for k in kws:
-        parts = nlp._tok(k)
-        hits = _find(segs, parts)
-        count = sum(1 for i in range(len(toks) - len(parts) + 1) if toks[i:i + len(parts)] == parts)
-        w = sum(wt.get(p, 0) for p in parts) / max(1, len(parts))
-        rare = sum(nlp._rarity(p) for p in parts) / len(parts)
-        why = []
-        if count:
-            why.append(f"said {count}x")
-        if hits:
-            why.append(f"in {len(hits)} part{'s' if len(hits) != 1 else ''} of the class, first at {_mmss(hits[0]['start'])}")
-        why.append("a specific term, not an everyday word" if rare >= 4 else ("a fairly common word, kept because the teacher repeated it" if count >= 2 else "a fairly common word, kept as a topic of the lesson"))
-        if k.isupper() or any(p.upper() == p and len(p) >= 3 for p in k.split()):
-            why.append("said in capitals (stressed)")
-        rank = (sum(1 for v in top if v > w) + 1) if w else None
-        out["keywords"].append({"keyword": k, "times": count, "parts": len(hits), "first": _mmss(hits[0]["start"]) if hits else None,
-                                "rarity": round(rare, 1), "weight": round(w, 1), "rank": rank, "why": "; ".join(why)})
-    for s in key_sentences:
-        words = set(nlp._tok(s))
-        have = [k for k in kws if all(p in words for p in nlp._tok(k))]
-        why = "states lesson content"
-        if have:
-            why += "; contains " + ", ".join(have[:4])
-        out["sentences"].append({"text": s, "at": _where(segs, s), "keywords": have, "why": why})
-    sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+", full) if x.strip()]
-    for c in cards:
-        support = None
-        ans = set(nlp._tok(c.answer))
-        qs = {w for w in nlp._tok(c.question) if w not in nlp.STOP and w not in ans}
-        for i, x in enumerate(sents):
-            if nlp.is_question(x) or nlp.is_chatter(x):
-                continue
-            tk = set(nlp._tok(x))
-            if ans and len(ans & tk) / len(ans) >= 0.75 and (not qs or qs & tk):
-                support = x
+def _terms(full, segs, keywords):
+    sents = [s for s in nlp.sentences(full) if not nlp.needs_context(s)]
+    out = {}
+    for kw in keywords:
+        parts = nlp._tok(kw)
+        if not parts:
+            continue
+        secs = []
+        for g in segs:
+            if all(p in set(nlp._tok(g["text"])) for p in parts):
+                secs.append(int(g["start"]))
+        cands = [s for s in sents if all(p in set(nlp._tok(s)) for p in parts) and 6 <= len(s.split()) <= 32]
+        best = None
+        for s in cands:                      # a sentence that defines it ("X is ...") beats any other
+            m = nlp._DEF.match(s.rstrip(".!? "))
+            if m and any(p in m.group("term").lower() for p in parts):
+                best = s
                 break
-        out["cards"].append({"question": c.question, "answer": c.answer, "source": support,
-                             "at": _where(segs, support) if support else None,
-                             "why": "answer is stated in the transcript" if support else "answer is not clearly stated in one sentence; review before using"})
+        if best is None and cands:
+            best = min(cands, key=lambda s: abs(len(s.split()) - 14))
+        out[kw] = {"definition": best, "secs": sorted(set(secs))[:8]}
     return out
+
+
+_CACHE = {}
+
+
+def build(segments, fixes, keywords, key_lines):
+    segs = [{"start": s.start_time, "text": apply_fixes(s.text, fixes)} for s in segments]
+    full = " ".join(g["text"] for g in segs)
+    clean = nlp.clean_text(full)
+    ck = hash((clean, tuple(key_lines), tuple(k.keyword for k in keywords)))
+    if ck in _CACHE:
+        return _CACHE[ck]
+    sents, vals, credit = nlp.shap_values(clean, extra=[x for x in key_lines if x.strip()])
+    top = max(vals) if vals and max(vals) > 0 else 1.0
+    order = sorted(range(len(sents)), key=lambda i: -vals[i])
+    rank = {i: r + 1 for r, i in enumerate(order)}
+    out = []
+    for line in key_lines:
+        if line not in sents:
+            continue
+        i = sents.index(line)
+        cr = credit[i]
+        tot = sum(c for c, _ in cr.values()) or 1.0
+        words = sorted(({"word": w, "share": round(100 * c / tot), "only": k == 1} for w, (c, k) in cr.items()), key=lambda x: -x["share"])[:4]
+        why = f"Ranked #{rank[i]} of {len(sents)} candidate sentences ({round(100 * vals[i] / top)}% of the top score). "
+        lead = [w for w in words if w["share"] >= 8][:3]
+        if lead:
+            why += "Most of its value comes from " + ", ".join(f"{w['word']} ({w['share']}%)" for w in lead) + ". "
+        only = [w["word"] for w in words if w["only"]][:3]
+        why += (f"No other candidate sentence mentions {', '.join(only)}." if only
+                else "Its key words also appear in other sentences, so the credit is shared with them.")
+        at = None
+        for g in segs:
+            if line[:25].lower() in g["text"].lower():
+                at = int(g["start"])
+                break
+        out.append({"text": line, "at": at, "shap": round(vals[i], 3), "score": round(vals[i] / top, 2), "rank": rank[i], "of": len(sents),
+                    "words": words, "why": why})
+    out.sort(key=lambda x: -x["score"])
+    res = {"engine": getattr(nlp.shap_values, "engine", "shap"),
+            "note": ("SHAP importance: the summary is scored by how many of the lesson's key words it covers (rare, often-repeated words count more; "
+                     "saying the same idea twice earns no extra). SHAP shares each word's credit fairly between the sentences that contain it. "
+                     "Scores are relative to the top sentence."),
+            "sentences": out, "terms": _terms(clean, segs, [k.keyword for k in keywords])}
+    if len(_CACHE) > 50:
+        _CACHE.clear()
+    _CACHE[ck] = res
+    return res

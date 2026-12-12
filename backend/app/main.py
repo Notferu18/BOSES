@@ -15,14 +15,14 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import account, admin, autofix, classes, consent, explain, flashcards, language, mailer, pipeline, speakers, spelling, training
+from . import account, admin, autofix, classes, consent, explain, flashcards, language, mailer, pipeline, review, speakers, spelling, training
 from .notify import admin_ids, audit, notify
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
 from .config import (EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
                      STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
 from .db import Base, SessionLocal, engine, get_db
-from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User, WordFix
+from .models import now as utcnow, ClassSession, Classroom, Enrollment, SessionReview, TeacherVoice, TranscriptSegment, User, WordFix
 from .security import current_user, hash_password, make_token, require_role, verify_password
 
 Base.metadata.create_all(engine)
@@ -36,6 +36,7 @@ app.include_router(consent.router)
 app.include_router(flashcards.router)
 app.include_router(language.router)
 app.include_router(training.router)
+app.include_router(review.router)
 
 
 class Register(BaseModel):
@@ -189,20 +190,33 @@ def voice_status(user: User = Depends(require_role("teacher")), db: Session = De
 
 
 @app.post("/api/me/voice")
-def voice_enrol(file: UploadFile = File(...), user: User = Depends(require_role("teacher")),
-                db: Session = Depends(get_db)):
-    """Teacher records a short sample. Only the numeric voice profile is kept; the audio is deleted."""
+def voice_enrol(file: UploadFile = File(...), start: float = Form(0), seconds: float = Form(0), consent: bool = Form(False),
+                user: User = Depends(require_role("teacher")), db: Session = Depends(get_db)):
+    """Teacher records a short sample, or uploads an audio file of the teacher's voice (optionally only seconds of it from start).
+    Only the numeric voice profile is kept; the audio is deleted."""
     if not speakers.enabled():
         raise HTTPException(503, "Speaker labeling is not turned on yet (BOSES_SPEAKER_URL is empty).")
+    if seconds and seconds > 0 and not consent:
+        raise HTTPException(400, "Tick the box to confirm the person whose voice this is agreed to it.")
     ext = Path(file.filename or "").suffix.lower() or ".webm"
     if ext not in ALLOWED_EXT:
         raise HTTPException(400, "Unsupported audio type")
     tmp = Path(tempfile.mkdtemp())
     try:
         src, dst = tmp / ("in" + ext), tmp / "voice.wav"
-        src.write_bytes(file.file.read(20 * 1024 * 1024))
+        data = file.file.read(200 * 1024 * 1024 + 1)
+        if len(data) > 200 * 1024 * 1024:
+            raise HTTPException(413, "File too large (200 MB max). Upload a shorter clip of the teacher speaking.")
+        src.write_bytes(data)
         try:
-            pipeline.convert_to_wav(str(src), str(dst))
+            if seconds and seconds > 0:       # use only a stretch of a longer recording
+                import subprocess
+                r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(max(0.0, start)), "-t", str(min(float(seconds), 120.0)),
+                                    "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst)], capture_output=True, text=True)
+                if r.returncode != 0 or not dst.exists():
+                    raise RuntimeError("Could not read that part of the audio file.")
+            else:
+                pipeline.convert_to_wav(str(src), str(dst))
             emb, secs = speakers.enrol(str(dst))
         except (speakers.SpeakerError, RuntimeError) as e:
             raise HTTPException(503, str(e))
@@ -211,7 +225,9 @@ def voice_enrol(file: UploadFile = File(...), user: User = Depends(require_role(
             f.unlink(missing_ok=True)
         tmp.rmdir()
     if secs < 8:
-        raise HTTPException(422, "Sample too short or too quiet. Record at least 15 seconds of clear speech.")
+        raise HTTPException(422, "Sample too short or too quiet. Use at least 15 seconds of clear speech.")
+    if seconds and seconds > 0:
+        audit(db, user, "voice_profile_from_upload", "consent confirmed" if consent else "consent NOT confirmed")
     v = db.scalar(select(TeacherVoice).where(TeacherVoice.user_id == user.id))
     if v is None:
         v = TeacherVoice(user_id=user.id, embedding="[]")
@@ -345,13 +361,19 @@ def get_session(sid: int, user: User = Depends(current_user), db: Session = Depe
 
 
 @app.get("/api/sessions/{sid}/explain")
-def explain_notes(sid: int, user: User = Depends(require_role("teacher", "admin")), db: Session = Depends(get_db)):
-    """Why each keyword, key sentence and flashcard was chosen (evidence from the transcript)."""
+def explain_notes(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """SHAP importance and the reason for each key sentence, plus a popup (definition, timestamps) for each key term."""
     s = get_session_or_404(db, sid, user)
     fixes = list(db.scalars(select(WordFix).where(WordFix.session_id == sid)))
     ks = [x for x in s.summaries if x.summary_type == "extractive"]
-    sents = [x for x in (ks[0].content.split("\n") if ks else []) if x.strip()]
-    return explain.build(s.segments, fixes, sorted(s.keywords, key=lambda k: k.score), sents, s.flashcards)
+    lines = [x for x in (ks[0].content.split("\n") if ks else []) if x.strip()]
+    d = explain.build(s.segments, fixes, sorted(s.keywords, key=lambda k: k.score), lines)
+    if user.role == "student" and not STUDENT_TRANSCRIPT:
+        for t in d["terms"].values():
+            t["secs"] = []
+        for x in d["sentences"]:
+            x["at"] = None
+    return d
 
 
 @app.post("/api/sessions/{sid}/spellcheck")
