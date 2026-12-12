@@ -23,7 +23,13 @@ _load_env_file()
 
 # MySQL (Laragon):  mysql+pymysql://root:@127.0.0.1:3306/boses_db?charset=utf8mb4
 # Quick start without MySQL, a local SQLite file is used:
+# Supabase / Postgres:  postgresql://postgres.<project-ref>:<password>@<pooler-host>:5432/postgres
+#   (a plain postgres:// or postgresql:// address is fine, it is switched to the psycopg2 driver below)
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{(BASE_DIR / 'boses_dev.db').as_posix()}")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgres://"):]
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgresql://"):]
 SECRET_KEY = os.environ.get("BOSES_SECRET", "dev-only-change-me-please-set-BOSES_SECRET-in-env-file")
 TOKEN_HOURS = int(os.environ.get("BOSES_TOKEN_HOURS", "12"))
 

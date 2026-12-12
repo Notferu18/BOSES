@@ -3,6 +3,7 @@ uvicorn[standard]
 python-multipart
 sqlalchemy
 pymysql
+psycopg2-binary
 cryptography
 pyjwt
 requests
