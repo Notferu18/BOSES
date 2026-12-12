@@ -409,6 +409,20 @@ function settingsPage() {
     section("Language", h("label", { class: "lab" }, "Interface language"), langSwitch()),
     section("Display", h("label", { class: "lab" }, "Display density"), dens)];
   if (user.role === "teacher") parts.push(section("Voice profile", voiceCard()));
+  if (user.role !== "admin") {
+    const dpw = h("input", { type: "password", placeholder: "Your password to confirm", autocomplete: "current-password" }), dmsg = h("span", { class: "err" });
+    const sure = h("input", { type: "checkbox" });
+    const gone = async () => { dmsg.textContent = "";
+      if (!sure.checked) { dmsg.textContent = "Tick the box to confirm first."; return; }
+      try { await api("/me/delete", { method: "POST", json: { password: dpw.value } }); logout(); }
+      catch (e) { dmsg.textContent = e.message; } };
+    parts.push(section("Delete account",
+      h("div", { class: "mut" }, user.role === "teacher"
+        ? "This closes your account and removes your name, email and voice profile. Recordings and signed consent forms already uploaded stay on file for the school administrator, as explained in the Data & Privacy notice."
+        : "This permanently deletes your account, your flashcard progress and your class memberships. You cannot undo it."),
+      dpw, h("label", { class: "row" }, sure, h("span", {}, " I understand this cannot be undone")),
+      h("div", { class: "row" }, h("button", { class: "danger", onclick: gone }, "Delete my account"), dmsg)));
+  }
   parts.push(section("Session", h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, "Sign out of your account"), h("div", { class: "mut" }, "You will need to log in again to use BOSES.")),
     h("button", { onclick: logout }, "→ Log out"))));
   page(...parts);

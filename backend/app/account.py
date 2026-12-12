@@ -15,9 +15,10 @@ from sqlalchemy.orm import Session
 from . import mailer
 from .config import CODE_MINUTES, PASSWORD_MIN, SECRET_KEY, TEACHER_SIGNUP
 from .db import get_db
-from .models import AuditLog, EmailCode, Notification, User, UserPref
+from .models import (AuditLog, ClassSession, Classroom, ConsentForm, EmailCode, Enrollment, FlashcardProgress, Notification,
+                     TeacherVoice, User, UserPref)
 from .notify import admin_ids, audit, notify
-from .security import current_user, hash_password, make_token, require_role
+from .security import current_user, hash_password, make_token, require_role, verify_password
 from .common import user_json
 
 router = APIRouter(prefix="/api", tags=["account"])
@@ -200,6 +201,46 @@ def put_prefs(body: dict, user: User = Depends(current_user), db: Session = Depe
         row.data = json.dumps(cur)
     db.commit()
     return cur
+
+
+# ---------------- delete my own account ----------------
+class DeleteMe(BaseModel):
+    password: str
+
+
+@router.post("/me/delete")
+def delete_my_account(body: DeleteMe, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Students and teachers can close their own account (password required).
+    Student: everything is erased.  Teacher: the person is erased, but recordings and signed consent forms stay on
+    file for the administrator (see the Data & Privacy notice), so the account is anonymised instead of removed."""
+    if user.role == "admin":
+        raise HTTPException(400, "Administrator accounts cannot be deleted here. Ask another administrator to do it.")
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(403, "That password is not correct")
+    uid, role = user.id, user.role
+    if db.scalar(select(ClassSession.id).where(ClassSession.teacher_id == uid, ClassSession.status == "processing")):
+        raise HTTPException(409, "A recording is still processing. Try again when it finishes.")
+    for model, col in ((Enrollment, Enrollment.student_id), (FlashcardProgress, FlashcardProgress.student_id),
+                       (Notification, Notification.user_id), (UserPref, UserPref.user_id), (EmailCode, EmailCode.user_id),
+                       (TeacherVoice, TeacherVoice.user_id)):
+        for row in db.scalars(select(model).where(col == uid)):
+            db.delete(row)
+    keep_records = role == "teacher" and (db.scalar(select(ClassSession.id).where(ClassSession.teacher_id == uid))
+                                          or db.scalar(select(ConsentForm.id).where(ConsentForm.uploader_id == uid)))
+    if keep_records:
+        user.name, user.email = "Deleted teacher", f"deleted-{uid}@deleted.invalid"
+        user.password_hash, user.is_active = hash_password(secrets.token_urlsafe(32)), False
+        how = "anonymised, recordings kept for the administrator"
+    else:
+        for c in db.scalars(select(Classroom).where(Classroom.teacher_id == uid)):
+            for e in db.scalars(select(Enrollment).where(Enrollment.classroom_id == c.id)):
+                db.delete(e)
+            db.delete(c)
+        db.delete(user)
+        how = "deleted"
+    audit(db, None, "account_deleted", f"{role} account #{uid} {how} by its owner")   # no name or email is logged
+    db.commit()
+    return {"deleted": True, "kept_records": bool(keep_records)}
 
 
 # ---------------- activity log (admin) ----------------
