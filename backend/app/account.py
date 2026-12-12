@@ -225,6 +225,7 @@ def delete_my_account(body: DeleteMe, user: User = Depends(current_user), db: Se
                        (TeacherVoice, TeacherVoice.user_id)):
         for row in db.scalars(select(model).where(col == uid)):
             db.delete(row)
+    db.flush()  # rows that point at this user must go first, or the database refuses to delete the user
     keep_records = role == "teacher" and (db.scalar(select(ClassSession.id).where(ClassSession.teacher_id == uid))
                                           or db.scalar(select(ConsentForm.id).where(ConsentForm.uploader_id == uid)))
     if keep_records:
@@ -236,6 +237,7 @@ def delete_my_account(body: DeleteMe, user: User = Depends(current_user), db: Se
             for e in db.scalars(select(Enrollment).where(Enrollment.classroom_id == c.id)):
                 db.delete(e)
             db.delete(c)
+        db.flush()
         db.delete(user)
         how = "deleted"
     audit(db, None, "account_deleted", f"{role} account #{uid} {how} by its owner")   # no name or email is logged

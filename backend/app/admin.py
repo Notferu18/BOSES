@@ -152,6 +152,7 @@ def delete_user(uid: int, me: User = Depends(require_role("admin")), db: Session
                        (UserPref, UserPref.user_id), (EmailCode, EmailCode.user_id), (TeacherVoice, TeacherVoice.user_id)):
         for row in db.scalars(select(model).where(col == u.id)):
             db.delete(row)
+    db.flush()  # remove the rows that point at this user first, or the database refuses to delete the user
     audit(db, me, "user_deleted", u.email)
     db.delete(u)
     db.commit()
