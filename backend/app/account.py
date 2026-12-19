@@ -3,8 +3,6 @@ import hashlib
 import hmac
 import json
 import secrets
-import time
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import mailer
-from .config import CODE_MINUTES, PASSWORD_MIN, SECRET_KEY, TEACHER_SIGNUP
+from .config import CODE_MINUTES, SECRET_KEY, TEACHER_SIGNUP
 from .db import get_db
 from .models import (AuditLog, ClassSession, Classroom, ConsentForm, EmailCode, Enrollment, FlashcardProgress, Notification,
                      TeacherVoice, User, UserPref)

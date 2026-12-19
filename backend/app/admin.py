@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from . import consent
 from .common import session_json, user_json
-from .config import PASSWORD_MIN
 from .db import get_db
 from .models import (ClassSession, Classroom, ConsentForm, EmailCode, Enrollment, FlashcardProgress, Notification,
                      TeacherVoice, User, UserPref)

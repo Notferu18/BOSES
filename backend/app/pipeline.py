@@ -313,7 +313,7 @@ def _transcribe_router(y, sr, sid):
                     second[i] = clean_segment(raw)[0]
         except Cancelled:
             raise
-        except Exception as e:        # the Cebuano model is optional: keep the first pass if it cannot run
+        except Exception:        # the Cebuano model is optional: keep the first pass if it cannot run
             second = {}
             _prog(sid, 80, "Cebuano model unavailable, using pass 1")
         finally:

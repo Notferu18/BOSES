@@ -1,7 +1,5 @@
 import re
-import time
 import uuid
-from collections import defaultdict
 from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, Request, FastAPI, File, Form, HTTPException, UploadFile
@@ -15,14 +13,14 @@ from sqlalchemy.orm import Session
 import json
 import tempfile
 
-from . import account, admin, autofix, classes, consent, explain, flashcards, language, mailer, pipeline, review, speakers, spelling, training
+from . import account, admin, autofix, classes, consent, explain, flashcards, language, mailer, pipeline, review, speakers, training
 from .notify import admin_ids, audit, notify
-from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
+from .common import (fix_json, delete_session_files, get_session_or_404, session_json,
                      user_json)
 from .config import (AUTO_CREATE_TABLES, EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
                      STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
 from .db import Base, SessionLocal, engine, get_db
-from .models import now as utcnow, ClassSession, Classroom, Enrollment, SessionReview, TeacherVoice, TranscriptSegment, User, WordFix
+from .models import ClassSession, Classroom, Enrollment, TeacherVoice, User, WordFix
 from .security import (burn_password_check, check_password_policy, current_user, hash_password, make_token, needs_rehash,
                        rate_limited, require_role, verify_password)
 
@@ -81,7 +79,6 @@ def register(body: Register, request: Request, db: Session = Depends(get_db)):
     if mode == "off":
         raise HTTPException(403, f"{role.capitalize()} sign-up is turned off. Ask the administrator for an account.")
     ip = request.client.host if request.client else "?"
-    now = time.time()
     if rate_limited("signup", ip, 10, 3600, count=False):
         raise HTTPException(429, "Too many sign-ups from this device. Try again later.")
     name, email = body.name.strip(), body.email.strip().lower()

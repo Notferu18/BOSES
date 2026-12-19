@@ -17,7 +17,7 @@ the coverage figure says how many words were labelled.
 """
 import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 LANGS = ("ceb", "fil", "eng")

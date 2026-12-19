@@ -9,7 +9,6 @@ Order of work:
 import difflib
 import json
 import re
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 

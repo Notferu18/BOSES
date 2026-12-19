@@ -1,6 +1,5 @@
 """Explainable summary: SHAP importance of every key sentence, why it was picked, and a popup for every key term
 (definition from the lesson + every time it was said). Computed on the fly from the transcript, nothing is stored."""
-import re
 
 from . import nlp
 from .spelling import apply_fixes

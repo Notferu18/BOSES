@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from . import language_eval as E
 from . import language_id as L
 from .db import get_db
-from .models import ClassSession, Classroom, User
+from .models import ClassSession, Classroom
 from .security import require_role
 
 router = APIRouter(prefix="/api/admin/language", tags=["language"], dependencies=[Depends(require_role("admin"))])

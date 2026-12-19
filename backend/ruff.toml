@@ -1,9 +1,5 @@
-# CI lint: only rules that catch real bugs (syntax errors, undefined names, bad comparisons...).
+# CI lint: only rules that catch real bugs (syntax errors, undefined names, unused imports/variables...).
 # Style rules are off on purpose so the build does not fail on formatting taste.
-# F401 (unused import) and F841 (unused variable) are off until the ~21 existing cases are reviewed by hand:
-# some imports are deliberate availability checks (e.g. numpy in ctc_engine.py). Run:
-#   ruff check app --select F401,F841
 extend-exclude = ["migrations/versions"]
 [lint]
 select = ["E9", "F"]
-ignore = ["F401", "F841"]

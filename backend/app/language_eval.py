@@ -5,7 +5,6 @@ Gold file format (one segment per line, '#' lines ignored):
 The classifier sees only the plain text; its word labels are compared with the human tags.
 """
 import json
-import math
 import random
 from datetime import datetime, timezone
 from pathlib import Path

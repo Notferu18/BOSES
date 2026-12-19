@@ -50,7 +50,6 @@ def load(model_dir: str):
 def transcribe_chunk(chunk, sr, model_dir: str, with_conf: bool = False):
     """chunk: float32 mono numpy array at 16 kHz (up to ~30 s). Returns tidy text ('' when nothing was heard).
     With with_conf=True returns (text, words) where words = [[word, confidence], ...]."""
-    import numpy as np
     import torch
     model, id2tok, pad, dev = load(model_dir)
     x = chunk.astype("float32")
