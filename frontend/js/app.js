@@ -69,7 +69,7 @@ function showLogin() {
 /* ---------- sign up ---------- */
 async function showSignup() {
   clear(root);
-  let opt = { student: true, teacher: true, teacher_needs_approval: true, password_min: 6 };
+  let opt = { student: true, teacher: true, teacher_needs_approval: true, password_min: 8 };
   try { opt = await api("/signup-options"); } catch (_) {}
   const roles = [["student", "Student"], ["teacher", "Teacher"]].filter(([k]) => opt[k]);
   const msg = h("div", { class: "err" }), ok = h("div", { class: "ok" });
@@ -102,7 +102,7 @@ async function showSignup() {
       h("p", { class: "mut", style: "margin:14px 0 0" }, "Already have an account? ", h("a", { href: "#", onclick: ev => { ev.preventDefault(); showLogin(); } }, "Log in")))));
 }
 /* ======================= APP SHELL (header + sidebar, all roles) ======================= */
-let cfg = { student_transcript: true, password_min: 6 };
+let cfg = { student_transcript: true, password_min: 8 };
 let current = "dash", navList = [];
 let PREFS = { done: true, fail: true, compact: false };  // this account's settings, kept on the server
 function prefs() { return PREFS; }
@@ -398,7 +398,7 @@ function settingsPage() {
   const save = () => act(async () => { user = await api("/me", { method: "PATCH", json: { name: name.value } }); saved.textContent = "Saved ✓";
     document.querySelectorAll("#hdrname,#hdrname2").forEach(e => e.textContent = user.name); setTimeout(() => saved.textContent = "", 2000); });
   const chpw = async () => { pwmsg.className = ""; pwmsg.textContent = "";
-    try { await api("/me/password", { method: "POST", json: { current: cur.value, new: nw.value } }); cur.value = nw.value = ""; pwmsg.className = "ok"; pwmsg.textContent = "Password changed ✓"; }
+    try { const r = await api("/me/password", { method: "POST", json: { current: cur.value, new: nw.value } }); if (r && r.token) { token = r.token; sessionStorage.setItem("boses_token", token); } cur.value = nw.value = ""; pwmsg.className = "ok"; pwmsg.textContent = "Password changed ✓"; }
     catch (e) { pwmsg.className = "err"; pwmsg.textContent = e.message; } };
   const dens = h("div", { class: "row" }, [["Comfortable", false], ["Compact", true]].map(([l, v]) => { const b = h("button", { class: "seg2" + (!!prefs().compact === v ? " on" : ""), onclick: () => { setPref("compact", v); dens.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); } }, l); return b; }));
   const parts = [hero("Settings", label + " account"),
@@ -515,7 +515,7 @@ async function adminAudio() {
 
 async function adminUsers() {
   const name = h("input", { type: "text", placeholder: "Full name" }), email = h("input", { type: "email", placeholder: "Email" });
-  const pw = h("input", { type: "password", placeholder: "Password (6+ characters)" });
+  const pw = h("input", { type: "password", placeholder: "Password (8+ characters)" });
   const role = h("select", {}, h("option", { value: "teacher" }, "Teacher"), h("option", { value: "student" }, "Student"), h("option", { value: "admin" }, "Admin"));
   const body = h("div", { class: "card" }, "Loading...");
   async function load() {
@@ -533,7 +533,7 @@ async function adminUsers() {
           h("td", {}, h("div", { class: "row" },
             u.email_verified === false ? h("button", { class: "small", onclick: () => act(async () => { await api("/admin/users/" + u.id + "/verify", { method: "POST" }); load(); }) }, "Mark verified") : null,
             h("button", { class: "small" + (waiting ? " blue" : ""), onclick: () => act(async () => { await api("/admin/users/" + u.id, { method: "PATCH", json: { is_active: !u.is_active } }); load(); }) }, u.is_active ? "Disable" : waiting ? "Approve" : "Enable"),
-            h("button", { class: "small", onclick: async () => { const p = await askText("New password for " + u.name + " (6+ characters):"); if (p) act(async () => { let cp; if (u.role === "admin" && u.id !== user.id) { cp = await adminPw(); if (!cp) return; } await api("/admin/users/" + u.id, { method: "PATCH", json: { password: p, confirm_password: cp } }); toast("Password changed ✓", "ok"); }); } }, "Reset password"),
+            h("button", { class: "small", onclick: async () => { const p = await askText("New password for " + u.name + " (8+ characters):"); if (p) act(async () => { let cp; if (u.role === "admin" && u.id !== user.id) { cp = await adminPw(); if (!cp) return; } await api("/admin/users/" + u.id, { method: "PATCH", json: { password: p, confirm_password: cp } }); toast("Password changed ✓", "ok"); }); } }, "Reset password"),
             h("button", { class: "small danger", onclick: async () => { if (await ask("Delete " + u.name + "?")) act(async () => { await api("/admin/users/" + u.id, { method: "DELETE" }); load(); }); } }, "Delete")))));
       }
       body.append(t);

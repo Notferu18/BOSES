@@ -52,7 +52,7 @@ def _prog(sid, pct, stage):
 def convert_to_wav(src: str, dst: str):
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("ffmpeg not found. Install it and reopen the terminal.")
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-vn", "-ac", "1",
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-protocol_whitelist", "file,pipe", "-i", src, "-vn", "-ac", "1",
                         "-ar", "16000", "-c:a", "pcm_s16le", dst], capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError("Could not read the audio file (ffmpeg failed).")
@@ -66,7 +66,7 @@ CLEAN_FILTERS = {
 
 def clean_wav(src: str, dst: str, level: str):
     """Noise-reduced copy for Whisper. The untouched wav is still used for Teacher/Student voice labels."""
-    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-af", CLEAN_FILTERS[level], "-ac", "1",
+    r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-protocol_whitelist", "file,pipe", "-i", src, "-af", CLEAN_FILTERS[level], "-ac", "1",
                         "-ar", "16000", "-c:a", "pcm_s16le", dst], capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError("Noise cleanup failed (ffmpeg filter).")

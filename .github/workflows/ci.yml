@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (real-bug rules only, see backend/ruff.toml)
+        run: ruff check app tests scripts migrations
+
+      - name: Tests (no GPU or model needed; throwaway SQLite database; includes the migrations-match-models check)
+        run: pytest tests -q
+
+  backend-postgres:
+    # Same tests against a real Postgres (what Supabase runs). Catches Postgres-only bugs such as foreign-key errors
+    # on delete. Uses a disposable container, never the real Supabase project.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: boses
+          POSTGRES_PASSWORD: boses_test
+          POSTGRES_DB: boses_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U boses -d boses_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg2://boses:boses_test@localhost:5432/boses_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Tests on Postgres (includes migrations from an empty database)
+        run: pytest tests -q
