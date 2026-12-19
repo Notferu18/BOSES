@@ -30,7 +30,11 @@ if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgres://"):]
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgresql://"):]
-SECRET_KEY = os.environ.get("BOSES_SECRET", "dev-only-change-me-please-set-BOSES_SECRET-in-env-file")
+_KNOWN_SECRETS = {"dev-only-change-me-please-set-BOSES_SECRET-in-env-file", "change-this-to-a-long-random-string"}
+SECRET_KEY = os.environ.get("BOSES_SECRET", "")
+if len(SECRET_KEY) < 32 or SECRET_KEY in _KNOWN_SECRETS:
+    raise SystemExit("BOSES_SECRET is missing, too short (32+ characters) or still the example value. Set a long random value in "
+                     "backend/.env, for example: python -c \"import secrets; print(secrets.token_urlsafe(48))\"")
 TOKEN_HOURS = int(os.environ.get("BOSES_TOKEN_HOURS", "12"))
 
 STORAGE_DIR = Path(os.environ.get("BOSES_STORAGE", BASE_DIR / "storage"))
@@ -57,7 +61,8 @@ STUDENT_TRANSCRIPT = os.environ.get("BOSES_STUDENT_TRANSCRIPT", "1") == "1"
 # Teachers: "approval" (account waits until an administrator enables it), "open", or "off".
 STUDENT_SIGNUP = os.environ.get("BOSES_STUDENT_SIGNUP", "open")
 TEACHER_SIGNUP = os.environ.get("BOSES_TEACHER_SIGNUP", "approval")
-PASSWORD_MIN = 6
+PASSWORD_MIN = 8
+PASSWORD_MAX = 128
 
 CONSENT_DIR = STORAGE_DIR / "consents"
 CONSENT_DIR.mkdir(parents=True, exist_ok=True)
@@ -82,6 +87,8 @@ SMTP_FROM = os.environ.get("BOSES_SMTP_FROM", "") or SMTP_USER
 SMTP_SECURITY = os.environ.get("BOSES_SMTP_SECURITY", "starttls")  # starttls | ssl | none
 # auto = verify by email when SMTP is set up; on = always (fails if no SMTP); off = never; dev = print the code in the server window
 EMAIL_VERIFY = os.environ.get("BOSES_EMAIL_VERIFY", "auto").lower()
+if EMAIL_VERIFY == "dev":
+    print("WARNING: BOSES_EMAIL_VERIFY=dev prints verification codes in this window. Use it for local testing only.", flush=True)
 CODE_MINUTES = 15
 
 # Noise cleanup applied to the audio that goes to Whisper: off | light | strong (teachers can also pick per recording)

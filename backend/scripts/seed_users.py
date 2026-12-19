@@ -17,6 +17,9 @@ DEMO = [
     ("Demo Student", "student@boses.local", "student12345", "student"),
 ]
 
+if not str(engine.url).startswith("sqlite"):
+    raise SystemExit("seed_users.py creates accounts with well-known passwords, so it only runs against the local SQLite file. "
+                     "Use create_admin.py on a real database.")
 Base.metadata.create_all(engine)
 db = SessionLocal()
 for name, email, pw, role in DEMO:

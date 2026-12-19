@@ -23,12 +23,25 @@ from .config import (EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLO
                      STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
 from .db import Base, SessionLocal, engine, get_db
 from .models import now as utcnow, ClassSession, Classroom, Enrollment, SessionReview, TeacherVoice, TranscriptSegment, User, WordFix
-from .security import current_user, hash_password, make_token, require_role, verify_password
+from .security import (burn_password_check, check_password_policy, current_user, hash_password, make_token, needs_rehash,
+                       rate_limited, require_role, verify_password)
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="BOSES")
+app = FastAPI(title="BOSES", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:8001", "http://127.0.0.1:8001"],
                    allow_methods=["*"], allow_headers=["*"])
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+    if request.url.path.startswith("/api/"):
+        resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
+
+
 app.include_router(classes.router)
 app.include_router(admin.router)
 app.include_router(account.router)
@@ -48,7 +61,6 @@ class Register(BaseModel):
 
 
 EMAIL_RE = re.compile(r"^[a-z0-9][a-z0-9._%+\-]{0,63}@[a-z0-9.\-]+\.[a-z]{2,}$")
-_signups = defaultdict(list)  # ip -> timestamps (simple limit against mass sign-ups)
 
 
 @app.get("/api/signup-options")
@@ -69,16 +81,14 @@ def register(body: Register, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(403, f"{role.capitalize()} sign-up is turned off. Ask the administrator for an account.")
     ip = request.client.host if request.client else "?"
     now = time.time()
-    _signups[ip] = [t for t in _signups[ip] if now - t < 3600]
-    if len(_signups[ip]) >= 10:
+    if rate_limited("signup", ip, 10, 3600, count=False):
         raise HTTPException(429, "Too many sign-ups from this device. Try again later.")
     name, email = body.name.strip(), body.email.strip().lower()
     if not name or not EMAIL_RE.match(email) or ".." in email:
         raise HTTPException(400, "Enter your name and a valid email address")
     if email.rsplit("@", 1)[1] not in EMAIL_DOMAINS:
         raise HTTPException(400, "Use an email from a real provider such as Gmail, Yahoo, Outlook, iCloud, Proton, Zoho, AOL, Tuta, GMX, Mail.com or Yandex")
-    if len(body.password) < PASSWORD_MIN:
-        raise HTTPException(400, f"Password must be at least {PASSWORD_MIN} characters")
+    check_password_policy(body.password)
     if not body.agree:
         raise HTTPException(400, "Please agree to the data privacy notice to continue")
     if db.scalar(select(User.id).where(User.email == email)):
@@ -95,13 +105,13 @@ def register(body: Register, request: Request, db: Session = Depends(get_db)):
             raise
         audit(db, u, "signup", f"{role} {email} (waiting for email confirmation)")
         db.commit()
-        _signups[ip].append(now)
+        rate_limited("signup", ip, 10, 3600)
         return {"verify": True, "email": email}
     audit(db, u, "signup", f"{role} {email}")
     if pending:
         notify(db, admin_ids(db), "pending", f"{u.name} signed up as a teacher and is waiting for approval", "nav:users")
     db.commit()
-    _signups[ip].append(now)
+    rate_limited("signup", ip, 10, 3600)
     if pending:
         return {"pending": True, "message": "Account created. An administrator must approve your teacher account before you can log in."}
     return {"pending": False, "token": make_token(u), "user": user_json(u)}
@@ -117,26 +127,25 @@ def health():
     return {"status": "ok", "fake_ai": FAKE_AI}
 
 
-_fails = defaultdict(list)  # (ip, email) -> failed login times
-
-
 @app.post("/api/login")
 def login(body: Login, request: Request, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
-    key = (request.client.host if request.client else "?", email)
-    now = time.time()
-    _fails[key] = [t for t in _fails[key] if now - t < 600]
-    if len(_fails[key]) >= 6:
+    ip = request.client.host if request.client else "?"
+    if rate_limited("login", (ip, email), 6, 600, count=False) or rate_limited("login-ip", ip, 60, 600, count=False):
         raise HTTPException(429, "Too many wrong attempts. Wait a few minutes and try again.")
     u = db.scalar(select(User).where(User.email == email))
+    if u is None:
+        burn_password_check(body.password)
     if u is None or not verify_password(body.password, u.password_hash):
-        _fails[key].append(now)
+        rate_limited("login", (ip, email), 6, 600)
+        rate_limited("login-ip", ip, 60, 600)
         raise HTTPException(401, "Wrong email or password")
     if account.pending_verify(db, u.id):
         raise HTTPException(403, "Verify your email first: enter the code we sent you.")
     if not u.is_active:
         raise HTTPException(403, "This account is not active. Teacher accounts need administrator approval; otherwise contact the administrator.")
-    _fails.pop(key, None)
+    if needs_rehash(u.password_hash):       # upgrade old hashes to the current iteration count
+        u.password_hash = hash_password(body.password)
     audit(db, u, "login", u.role)
     db.commit()
     return {"token": make_token(u), "user": user_json(u)}
@@ -175,11 +184,10 @@ def edit_me(body: EditMe, user: User = Depends(current_user), db: Session = Depe
 def change_password(body: NewPassword, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not verify_password(body.current, user.password_hash):
         raise HTTPException(400, "Current password is wrong")
-    if len(body.new) < PASSWORD_MIN:
-        raise HTTPException(400, f"New password must be at least {PASSWORD_MIN} characters")
+    check_password_policy(body.new, "New password")
     user.password_hash = hash_password(body.new)
     db.commit()
-    return {"changed": True}
+    return {"changed": True, "token": make_token(user)}      # older tokens stop working; this one replaces the caller's
 
 
 @app.get("/api/me/voice")
@@ -211,7 +219,7 @@ def voice_enrol(file: UploadFile = File(...), start: float = Form(0), seconds: f
         try:
             if seconds and seconds > 0:       # use only a stretch of a longer recording
                 import subprocess
-                r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(max(0.0, start)), "-t", str(min(float(seconds), 120.0)),
+                r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-protocol_whitelist", "file,pipe", "-ss", str(max(0.0, start)), "-t", str(min(float(seconds), 120.0)),
                                     "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst)], capture_output=True, text=True)
                 if r.returncode != 0 or not dst.exists():
                     raise RuntimeError("Could not read that part of the audio file.")

@@ -1,6 +1,6 @@
-fastapi
-uvicorn[standard]
-python-multipart
-soundfile
-numpy
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+soundfile==0.14.0
+numpy==2.5.4
 # plus (install separately, see docs/SPEAKER.md):  torch  and  nemo_toolkit[asr]

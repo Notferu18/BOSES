@@ -44,8 +44,8 @@ def ask_password(prompt):
 
 def upsert_admin(db, name, email, password):
     email = email.strip().lower()
-    if len(password) < 6:
-        raise ValueError("Password must be at least 6 characters.")
+    if not 8 <= len(password) <= 128:
+        raise ValueError("Password must be 8 to 128 characters.")
     u = db.query(User).filter_by(email=email).first()
     if u is None:
         u = User(name=name.strip(), email=email, password_hash=hash_password(password), role="admin")
@@ -65,7 +65,7 @@ if __name__ == "__main__":
     Base.metadata.create_all(engine)
     name = input("Admin name: ").strip()
     email = input("Admin email (used to log in): ").strip()
-    pw = ask_password("Password (6+ characters): ")
+    pw = ask_password("Password (8+ characters): ")
     if pw != ask_password("Type it again: "):
         sys.exit("Passwords do not match. Nothing was changed.")
     db = SessionLocal()

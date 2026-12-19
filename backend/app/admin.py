@@ -13,7 +13,7 @@ from .db import get_db
 from .models import (ClassSession, Classroom, ConsentForm, EmailCode, Enrollment, FlashcardProgress, Notification,
                      TeacherVoice, User, UserPref)
 from .notify import audit
-from .security import hash_password, require_role, verify_password
+from .security import check_password_policy, hash_password, require_role, verify_password
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_role("admin"))])
 ROLES = {"teacher", "student", "admin"}
@@ -90,8 +90,9 @@ def create_user(body: NewUser, me: User = Depends(require_role("admin")), db: Se
     email = body.email.strip().lower()
     if body.role not in ROLES:
         raise HTTPException(400, "Role must be teacher, student or admin")
-    if "@" not in email or len(body.password) < PASSWORD_MIN or not body.name.strip():
-        raise HTTPException(400, "Name, a valid email and a password of 6+ characters are required")
+    if "@" not in email or "\r" in email or "\n" in email or not body.name.strip():
+        raise HTTPException(400, "Name and a valid email are required")
+    check_password_policy(body.password)
     if db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(409, "That email is already used")
     u = User(name=body.name.strip()[:120], email=email, role=body.role, password_hash=hash_password(body.password))
@@ -125,9 +126,8 @@ def edit_user(uid: int, body: EditUser, me: User = Depends(require_role("admin")
                 pass
         u.is_active = body.is_active
     if body.password:
+        check_password_policy(body.password)
         audit(db, me, "password_reset_by_admin", u.email)
-        if len(body.password) < PASSWORD_MIN:
-            raise HTTPException(400, "Password must be 6+ characters")
         u.password_hash = hash_password(body.password)
     db.commit()
     return user_json(u)

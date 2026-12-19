@@ -8,7 +8,7 @@ from .common import class_json, delete_session_files, is_enrolled, new_code, ses
 from .db import get_db
 from .models import ClassSession, Classroom, Enrollment, User
 from .notify import notify
-from .security import current_user, require_role
+from .security import current_user, rate_limited, require_role
 
 router = APIRouter(prefix="/api/classes", tags=["classes"])
 
@@ -65,8 +65,11 @@ def list_classes(user: User = Depends(current_user), db: Session = Depends(get_d
 def join_class(body: JoinBody, user: User = Depends(require_role("student")),
                db: Session = Depends(get_db)):
     code = body.code.strip().upper().replace(" ", "")
+    if rate_limited("join", user.id, 10, 600, count=False):
+        raise HTTPException(429, "Too many wrong class codes. Wait a few minutes and try again.")
     c = db.scalar(select(Classroom).where(Classroom.code == code))
     if c is None or not c.is_open:
+        rate_limited("join", user.id, 10, 600)
         raise HTTPException(404, "Invalid or closed class code")
     if not is_enrolled(db, c.id, user.id):
         db.add(Enrollment(classroom_id=c.id, student_id=user.id))

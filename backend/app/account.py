@@ -18,12 +18,11 @@ from .db import get_db
 from .models import (AuditLog, ClassSession, Classroom, ConsentForm, EmailCode, Enrollment, FlashcardProgress, Notification,
                      TeacherVoice, User, UserPref)
 from .notify import admin_ids, audit, notify
-from .security import current_user, hash_password, make_token, require_role, verify_password
+from .security import check_password_policy, current_user, hash_password, make_token, rate_limited, require_role, verify_password
 from .common import user_json
 
 router = APIRouter(prefix="/api", tags=["account"])
 MAX_TRIES, COOLDOWN = 5, 60
-_tries = defaultdict(list)  # (ip/email) -> timestamps, limits code requests
 
 
 def _now():
@@ -66,8 +65,12 @@ def check_code(db: Session, u: User, purpose: str, code: str) -> None:
         raise HTTPException(400, "That code has expired. Ask for a new one.")
     if row.attempts >= MAX_TRIES:
         raise HTTPException(429, "Too many wrong codes. Ask for a new one.")
+    # wrong guesses are also counted per account across resends, so a new code does not reset the limit
+    if rate_limited("code-fail", (u.id, purpose), 15, 3600, count=False):
+        raise HTTPException(429, "Too many wrong codes. Try again in an hour.")
     row.attempts += 1
     if not hmac.compare_digest(row.code_hash, _hash(code.strip(), u.id, purpose)):
+        rate_limited("code-fail", (u.id, purpose), 15, 3600)
         db.commit()
         raise HTTPException(400, f"Wrong code. {MAX_TRIES - row.attempts} attempt(s) left.")
     db.delete(row)
@@ -126,12 +129,8 @@ def forgot(b: EmailBody, db: Session = Depends(get_db)):
     if mailer.mode() == "off":
         raise HTTPException(503, "Password reset by email is not set up. Ask the administrator to reset your password.")
     u = _user(db, b.email)
-    now = time.time()
-    key = b.email.strip().lower()
-    _tries[key] = [t for t in _tries[key] if now - t < 3600]
-    if len(_tries[key]) >= 5:
+    if rate_limited("forgot", b.email.strip().lower(), 5, 3600):
         raise HTTPException(429, "Too many requests. Try again later.")
-    _tries[key].append(now)
     if u is not None and u.is_active and not pending_verify(db, u.id):
         issue_code(db, u, "reset", force=True)
         db.commit()
@@ -140,8 +139,7 @@ def forgot(b: EmailBody, db: Session = Depends(get_db)):
 
 @router.post("/reset")
 def reset(b: ResetBody, db: Session = Depends(get_db)):
-    if len(b.new) < PASSWORD_MIN:
-        raise HTTPException(400, f"Password must be at least {PASSWORD_MIN} characters")
+    check_password_policy(b.new)
     u = _user(db, b.email)
     if u is None:
         raise HTTPException(400, "Wrong code. Ask for a new one.")

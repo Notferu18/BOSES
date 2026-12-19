@@ -28,3 +28,6 @@ backend/storage/
 backend/boses_dev.db
 backend/.env
 node_modules/
+
+# private classroom data
+backend/ref_*.csv
