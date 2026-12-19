@@ -19,14 +19,15 @@ from . import account, admin, autofix, classes, consent, explain, flashcards, la
 from .notify import admin_ids, audit, notify
 from .common import (fix_json, class_json, delete_session_files, get_session_or_404, is_enrolled, session_json,
                      user_json)
-from .config import (EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
+from .config import (AUTO_CREATE_TABLES, EMAIL_DOMAINS, ALLOWED_EXT, FRONTEND_DIR, FAKE_AI, MAX_UPLOAD_MB, PASSWORD_MIN, RAW_DIR, STUDENT_SIGNUP,
                      STUDENT_TRANSCRIPT, TEACHER_SIGNUP)
 from .db import Base, SessionLocal, engine, get_db
 from .models import now as utcnow, ClassSession, Classroom, Enrollment, SessionReview, TeacherVoice, TranscriptSegment, User, WordFix
 from .security import (burn_password_check, check_password_policy, current_user, hash_password, make_token, needs_rehash,
                        rate_limited, require_role, verify_password)
 
-Base.metadata.create_all(engine)
+if AUTO_CREATE_TABLES:
+    Base.metadata.create_all(engine)
 app = FastAPI(title="BOSES", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:8001", "http://127.0.0.1:8001"],
                    allow_methods=["*"], allow_headers=["*"])

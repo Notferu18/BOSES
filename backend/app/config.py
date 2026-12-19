@@ -37,6 +37,10 @@ if len(SECRET_KEY) < 32 or SECRET_KEY in _KNOWN_SECRETS:
                      "backend/.env, for example: python -c \"import secrets; print(secrets.token_urlsafe(48))\"")
 TOKEN_HOURS = int(os.environ.get("BOSES_TOKEN_HOURS", "12"))
 
+# 1 (default) = the app creates missing tables itself at start-up (easy local use).
+# 0 = tables come only from Alembic: run `alembic upgrade head` (see docs/BACKEND.md). Use 0 on Supabase / production.
+AUTO_CREATE_TABLES = os.environ.get("BOSES_AUTO_CREATE_TABLES", "1") == "1"
+
 STORAGE_DIR = Path(os.environ.get("BOSES_STORAGE", BASE_DIR / "storage"))
 RAW_DIR = STORAGE_DIR / "raw_audio"
 PROCESSED_DIR = STORAGE_DIR / "processed"

@@ -31,3 +31,6 @@ node_modules/
 
 # private classroom data
 backend/ref_*.csv
+
+.pytest_cache/
+.ruff_cache/
